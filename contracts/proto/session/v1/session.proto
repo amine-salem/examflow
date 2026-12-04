@@ -1,0 +1,133 @@
+syntax = "proto3";
+
+package session.v1;
+
+option java_multiple_files = true;
+option java_package = "tn.examflow.session.v1";
+
+import "google/protobuf/timestamp.proto";
+
+// ==========================================
+// SERVICE DE SESSION (Ton domaine)
+// ==========================================
+service SessionService {
+  // Crée une session (Appel unary)
+  rpc OpenSession(OpenSessionRequest) returns (SessionInfo);
+  // Récupère l'état (Appel unary)
+  rpc GetSessionState(GetSessionStateRequest) returns (SessionInfo);
+  // Ferme la session (Appel unary, idempotent)
+  rpc CloseSession(CloseSessionRequest) returns (CloseSessionResponse);
+  // Regarde une session ou un exam (Server streaming)
+  rpc WatchSession(WatchRequest) returns (stream SessionEvent);
+}
+
+// ==========================================
+// MESSAGES POUR LES REQUÊTES/RÉPONSES
+// ==========================================
+message OpenSessionRequest {
+  string session_id = 1;
+  string exam_id = 2;
+  string student_id = 3;
+  int64 duration_seconds = 4;
+  google.protobuf.Timestamp window_end = 5;
+}
+
+message SessionInfo {
+  string session_id = 1;
+  string exam_id = 2;
+  string student_id = 3;
+  string status = 4;
+  google.protobuf.Timestamp started_at = 5;
+  google.protobuf.Timestamp ends_at = 6;
+  google.protobuf.Timestamp server_time = 7;
+  int64 remaining_ms = 8;
+  string close_reason = 9;
+}
+
+message GetSessionStateRequest {
+  string session_id = 1;
+}
+
+message CloseSessionRequest {
+  string session_id = 1;
+}
+
+message CloseSessionResponse {
+  bool success = 1;
+}
+
+message WatchRequest {
+  oneof scope {
+    string session_id = 1;
+    string exam_id = 2;
+  }
+}
+
+// ==========================================
+// ÉVÉNEMENTS (Raid a besoin de ces messages)
+// ==========================================
+message SessionEvent {
+  reserved 9;
+  reserved "client_time";
+  string session_id = 1;
+  google.protobuf.Timestamp server_time = 2;
+  
+  oneof payload {
+    TimerTick timer_tick = 3;
+    Warning warning = 4;
+    Alert alert = 5;
+    PresenceChanged presence_changed = 6;
+    SessionClosed session_closed = 7;
+  }
+}
+
+message TimerTick {
+  int64 remaining_ms = 1;
+}
+
+message Warning {
+  WarningType type = 1;
+  int32 count = 2;
+  string message = 3;
+}
+
+message Alert {
+  string kind = 1;
+  string level = 2;
+  google.protobuf.Timestamp at = 3;
+}
+
+message PresenceChanged {
+  string state = 1;
+}
+
+message SessionClosed {
+  string reason = 1; // EXPIRED, SUBMITTED
+  google.protobuf.Timestamp closed_at = 2;
+}
+
+// Exigence du PDF : Au moins un message avec 'reserved'
+message ActivityEvent {
+  reserved 10, 11; // Champs réservés pour le futur
+  string session_id = 1;
+  string student_id = 2;
+  ActivityType type = 3;
+  google.protobuf.Timestamp occurred_at = 4;
+}
+
+// Exigence du PDF : Enum commence par UNSPECIFIED = 0
+enum WarningType {
+  WARNING_TYPE_UNSPECIFIED = 0;
+  WARNING_TYPE_TAB_SWITCH = 1;
+  WARNING_TYPE_PASTE = 2;
+  WARNING_TYPE_DISCONNECTED = 3;
+}
+
+enum ActivityType {
+  ACTIVITY_TYPE_UNSPECIFIED = 0;
+  ACTIVITY_TYPE_HEARTBEAT = 1;
+  ACTIVITY_TYPE_TAB_HIDDEN = 2;
+  ACTIVITY_TYPE_TAB_VISIBLE = 3;
+  ACTIVITY_TYPE_COPY = 4;
+  ACTIVITY_TYPE_PASTE = 5;
+}
