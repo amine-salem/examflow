@@ -1,0 +1,13 @@
+# Build output
+target/
+
+# Secrets / local environment
+.env
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+
+# Personal Claude Code settings
+.claude/settings.local.json
