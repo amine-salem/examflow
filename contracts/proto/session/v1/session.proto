@@ -86,19 +86,31 @@ message TimerTick {
 }
 
 message Warning {
-  WarningType type = 1;
-  int32 count = 2;
-  string message = 3;
+  string session_id = 1;
+  string student_id = 2;
+  string kind = 3;
+  int32 count = 4;
+  string message = 5;
+  google.protobuf.Timestamp at = 6;
 }
 
 message Alert {
-  string kind = 1;
-  string level = 2;
-  google.protobuf.Timestamp at = 3;
+  string exam_id = 1;
+  string session_id = 2;
+  string student_id = 3;
+  string kind = 4;
+  string level = 5;
+  int32 count = 6;
+  string message = 7;
+  google.protobuf.Timestamp at = 8;
 }
 
 message PresenceChanged {
-  string state = 1;
+  string exam_id = 1;
+  string session_id = 2;
+  string student_id = 3;
+  string state = 4;
+  google.protobuf.Timestamp at = 5;
 }
 
 message SessionClosed {
