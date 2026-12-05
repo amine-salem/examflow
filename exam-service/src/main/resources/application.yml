@@ -1,0 +1,89 @@
+# exam-service - owner: Amine (plan section 7).
+#
+# Each person owns their own settings file [section 4.1]:
+#   registrar-client.yml  Talel        SOAP endpoint, timeouts, eligibility cache
+#   session-client.yml    Abedorahmen  gRPC channel, deadlines
+# They are imported below, not pasted here, so three people never edit one YAML.
+
+server:
+  port: 8081
+  # contracts/openapi/exam-service-v1.yaml declares BOTH servers ending in /api/v1
+  # (through the gateway on 8080, and this service directly on 8081), so the prefix
+  # belongs to exam-service itself. The gateway therefore forwards /api/v1/** as-is
+  # with no StripPrefix filter. Note this moves actuator and Swagger under the prefix
+  # too: /api/v1/actuator/health, /api/v1/swagger-ui.html.
+  servlet:
+    context-path: /api/v1
+
+spring:
+  application:
+    name: exam-service
+
+  # 'optional:' is load-bearing. Neither file exists yet; a non-optional import
+  # that cannot be resolved stops the application from starting at all.
+  config:
+    import:
+      - optional:classpath:registrar-client.yml
+      - optional:classpath:session-client.yml
+
+  datasource:
+    url: jdbc:postgresql://${EXAM_DB_HOST:localhost}:${EXAM_DB_PORT:5432}/${EXAM_DB_NAME:examflow}
+    username: ${EXAM_DB_USER:examflow}
+    # No default, deliberately [section 4]: an unset password must fail loudly at
+    # startup rather than silently fall back to something guessable.
+    password: ${EXAM_DB_PASSWORD}
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      # Flyway owns the schema. Hibernate must never alter it.
+      ddl-auto: none
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: false
+
+  # All timestamps cross the wire as ISO-8601 UTC, e.g. 2026-12-07T09:00:00Z [section 6.2].
+  jackson:
+    time-zone: UTC
+    serialization:
+      write-dates-as-timestamps: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true      # required by section 7: adds /readiness and /liveness
+      show-details: when-authorized
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
+logging:
+  level:
+    tn.examflow: INFO
+
+---
+# Day 1 and Day 2 development profile: the fakes from port/fake/ stand in for
+# Talel's SOAP adapter and Abedorahmen's gRPC adapter until Day 3 [section 6.7].
+spring:
+  config:
+    activate:
+      on-profile: fake
+  datasource:
+    password: ${EXAM_DB_PASSWORD:examflow}
+logging:
+  level:
+    tn.examflow.exam.port.fake: DEBUG

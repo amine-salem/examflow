@@ -1,0 +1,44 @@
+# api-gateway - owner: Amine (plan section 7).
+# The only port a browser talks to.
+
+server:
+  port: 8080
+
+spring:
+  application:
+    name: api-gateway
+
+  cloud:
+    gateway:
+      routes:
+        # /api/v1/** goes to exam-service untouched. There is deliberately NO
+        # StripPrefix filter: contracts/openapi/exam-service-v1.yaml declares
+        # exam-service's own base path as /api/v1, so the prefix must survive
+        # the hop. Stripping it here would 404 every endpoint.
+        - id: exam-service
+          uri: ${EXAM_SERVICE_URI:http://exam-service:8081}
+          predicates:
+            - Path=/api/v1/**
+
+      httpclient:
+        connect-timeout: 2000
+        # Long enough for an SSE stream to stay open. The live endpoints
+        # (/sessions/{sid}/events, /exams/{id}/events) hold the connection for
+        # the whole exam, so a short response timeout would cut students off
+        # mid-exam. Section 6.5 has the page reconnect on its own, but a
+        # gateway-induced drop every 30 s would be a bug, not resilience.
+        response-timeout: 0s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,gateway
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  level:
+    tn.examflow: INFO
