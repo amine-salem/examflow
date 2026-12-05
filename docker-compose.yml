@@ -1,0 +1,101 @@
+# ExamFlow - docker compose (owner: Talel, plan section 8).
+#
+#   cp .env.example .env        then:        docker compose up --build
+#
+# Databases are NOT published on the host (plan section 6.9: "closed"); only
+# services on the examflow-net network can reach them, by service name.
+
+name: examflow
+
+services:
+
+  # ------------------------------------------------------------- databases
+  exam-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${EXAM_DB_NAME:?EXAM_DB_NAME is required, copy .env.example to .env}
+      POSTGRES_USER: ${EXAM_DB_USER:?EXAM_DB_USER is required}
+      POSTGRES_PASSWORD: ${EXAM_DB_PASSWORD:?EXAM_DB_PASSWORD is required}
+    volumes:
+      - exam-db-data:/var/lib/postgresql/data
+    networks:
+      - examflow-net
+    healthcheck:
+      # $$ keeps the variable for the container's shell instead of Compose's.
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  registrar-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${REGISTRAR_DB_NAME:?REGISTRAR_DB_NAME is required, copy .env.example to .env}
+      POSTGRES_USER: ${REGISTRAR_DB_USER:?REGISTRAR_DB_USER is required}
+      POSTGRES_PASSWORD: ${REGISTRAR_DB_PASSWORD:?REGISTRAR_DB_PASSWORD is required}
+    volumes:
+      - registrar-db-data:/var/lib/postgresql/data
+    networks:
+      - examflow-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  session-db:
+    image: mongo:7
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:?MONGO_USER is required, copy .env.example to .env}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?MONGO_PASSWORD is required}
+    volumes:
+      - session-db-data:/data/db
+    networks:
+      - examflow-net
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # -------------------------------------------------------------- services
+  registrar-service:
+    build:
+      context: .
+      dockerfile: registrar-service/Dockerfile
+    environment:
+      # Inside examflow-net the database is reached by its service name.
+      REGISTRAR_DB_HOST: registrar-db
+      REGISTRAR_DB_PORT: "5432"
+      REGISTRAR_DB_NAME: ${REGISTRAR_DB_NAME:?REGISTRAR_DB_NAME is required}
+      REGISTRAR_DB_USER: ${REGISTRAR_DB_USER:?REGISTRAR_DB_USER is required}
+      REGISTRAR_DB_PASSWORD: ${REGISTRAR_DB_PASSWORD:?REGISTRAR_DB_PASSWORD is required}
+    ports:
+      - "8083:8083"          # WSDL at http://localhost:8083/ws/registrar.wsdl
+    depends_on:
+      registrar-db:
+        condition: service_healthy
+    networks:
+      - examflow-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8083/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  # session-service, exam-service, api-gateway and the demo-only exam-simulator
+  # are added in the next commits.
+
+networks:
+  examflow-net:
+    name: examflow-net
+
+volumes:
+  exam-db-data:
+  registrar-db-data:
+  session-db-data:
+

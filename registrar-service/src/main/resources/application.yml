@@ -1,0 +1,47 @@
+# registrar-service - owner: Talel (plan section 8).
+#
+# SOAP endpoint:  http://localhost:8083/ws
+# WSDL:           http://localhost:8083/ws/registrar.wsdl
+# No context-path here (unlike exam-service): the WSDL must stay at /ws/registrar.wsdl.
+
+server:
+  port: 8083
+
+spring:
+  application:
+    name: registrar-service
+
+  datasource:
+    url: jdbc:postgresql://${REGISTRAR_DB_HOST:localhost}:${REGISTRAR_DB_PORT:5432}/${REGISTRAR_DB_NAME:registrar}
+    username: ${REGISTRAR_DB_USER:registrar}
+    # No default, deliberately [section 4]: an unset password must fail loudly at
+    # startup. It comes from the environment (.env locally, never committed).
+    password: ${REGISTRAR_DB_PASSWORD}
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      # Flyway owns the schema. Hibernate must never alter it.
+      ddl-auto: none
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true      # adds /actuator/health/readiness and /liveness (Docker health check)
+
+logging:
+  level:
+    tn.examflow: INFO
