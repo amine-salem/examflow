@@ -61,8 +61,34 @@ services:
       retries: 10
       start_period: 20s
 
-  # Application services (registrar-service, session-service, exam-service,
-  # api-gateway) and the demo-only exam-simulator are added in the next commits.
+  # -------------------------------------------------------------- services
+  registrar-service:
+    build:
+      context: .
+      dockerfile: registrar-service/Dockerfile
+    environment:
+      # Inside examflow-net the database is reached by its service name.
+      REGISTRAR_DB_HOST: registrar-db
+      REGISTRAR_DB_PORT: "5432"
+      REGISTRAR_DB_NAME: ${REGISTRAR_DB_NAME:?REGISTRAR_DB_NAME is required}
+      REGISTRAR_DB_USER: ${REGISTRAR_DB_USER:?REGISTRAR_DB_USER is required}
+      REGISTRAR_DB_PASSWORD: ${REGISTRAR_DB_PASSWORD:?REGISTRAR_DB_PASSWORD is required}
+    ports:
+      - "8083:8083"          # WSDL at http://localhost:8083/ws/registrar.wsdl
+    depends_on:
+      registrar-db:
+        condition: service_healthy
+    networks:
+      - examflow-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8083/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  # session-service, exam-service, api-gateway and the demo-only exam-simulator
+  # are added in the next commits.
 
 networks:
   examflow-net:
@@ -72,3 +98,4 @@ volumes:
   exam-db-data:
   registrar-db-data:
   session-db-data:
+
