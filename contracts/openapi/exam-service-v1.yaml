@@ -1,0 +1,658 @@
+openapi: 3.0.3
+
+# ExamFlow - exam-service REST API, version 1
+#
+# Owner: Amine. Contract-first: this file is written BEFORE the code and the code is
+# checked against it. Once merged it is ADDITIVE ONLY - fields may be added, never
+# renamed or removed, and any change needs a contract/... PR approved by every consumer.
+#
+# On Day 5 the running service exports /v3/api-docs.yaml into this folder; the two files
+# must agree. If they do not, the code is wrong, not this file.
+#
+# Sources: Team Work Plan v1.1 tables 6.2 and 6.6, and fixed decisions 1, 3, 5, 6, 7, 11.
+
+info:
+  title: ExamFlow exam-service API
+  version: "1.0.0"
+  description: |
+    REST API used by the ExamFlow web page (student and teacher views), reached through
+    api-gateway on port 8080.
+
+    **Identity.** There is no login. Student endpoints carry the student id in the
+    `X-Student-Id` header. The live-stream endpoint uses the `studentId` query parameter
+    instead, because a browser cannot set headers on an `EventSource`.
+
+    **Time.** Every timestamp is ISO-8601 in UTC, for example `2026-12-07T09:00:00Z`.
+
+    **Errors.** Every error uses `application/problem+json` with Spring's `ProblemDetail`
+    plus a `code` property. The full list of codes is in `contracts/errors.md`.
+
+    **Correct answers are never returned.** `correct` and `acceptedAnswers` are accepted
+    when a question is created and never appear in any response.
+  contact:
+    name: Amine (team lead)
+
+servers:
+  - url: http://localhost:8080/api/v1
+    description: Through api-gateway (what the web page uses)
+  - url: http://localhost:8081/api/v1
+    description: exam-service directly (Postman and Swagger UI)
+
+tags:
+  - name: exams
+    description: Teacher operations on exams and questions
+  - name: sessions
+    description: Student operations during an exam
+  - name: results
+    description: Grades for a student
+  - name: live
+    description: Server-sent event streams
+
+paths:
+
+  # ----------------------------------------------------------------- exams
+  /exams:
+    post:
+      tags: [exams]
+      summary: Create an exam
+      operationId: createExam
+      description: |
+        The exam has no stored status. It is computed from the dates (decision 3):
+        before `opensAt` it is `PLANNED`, between the dates `OPEN`, after `closesAt` `CLOSED`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateExamRequest' }
+      responses:
+        '201':
+          description: Created
+          headers:
+            Location:
+              description: URL of the new exam
+              schema: { type: string, format: uri }
+              example: /api/v1/exams/3f2a9c10-5b7e-4c1d-9a3e-77c0b1d2e4f5
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExamResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
+  /exams/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ExamId'
+    get:
+      tags: [exams]
+      summary: Read an exam with its questions
+      operationId: getExam
+      description: Never returns the correct choices or the accepted answers.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExamResponse' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [exams]
+      summary: Update an exam
+      operationId: updateExam
+      description: Allowed only while the exam is `PLANNED` (decision 6).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateExamRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExamResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [exams]
+      summary: Delete an exam
+      operationId: deleteExam
+      description: Allowed only while the exam is `PLANNED` (decision 6).
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /exams/{id}/questions:
+    parameters:
+      - $ref: '#/components/parameters/ExamId'
+    post:
+      tags: [exams]
+      summary: Add a question to an exam
+      operationId: addQuestion
+      description: |
+        Allowed only while the exam is `PLANNED` (decision 6).
+
+        Validation by type (decision 7):
+        - `QCM_SINGLE` and `QCM_MULTI` need at least 2 choices and at least 1 correct choice.
+        - `SHORT` needs at least 1 accepted answer and no choices.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateQuestionRequest' }
+      responses:
+        '201':
+          description: Created
+          headers:
+            Location:
+              schema: { type: string, format: uri }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/QuestionResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /exams/{id}/start:
+    parameters:
+      - $ref: '#/components/parameters/ExamId'
+      - $ref: '#/components/parameters/StudentIdHeader'
+    post:
+      tags: [sessions]
+      summary: Start the exam for this student
+      operationId: startExam
+      description: |
+        One attempt per student per exam (decision 5). Safe to repeat: a submission still in
+        `STARTING` is resumed and returns the same session id, never a duplicate.
+
+        The flow is: load the exam (404) -> check the window (422) -> check eligibility over
+        SOAP (403 or 503) -> open the session over gRPC -> return the id.
+
+        `503` means the registrar could not be reached and no usable cached answer exists
+        (decision 10). It always carries `Retry-After`.
+      responses:
+        '201':
+          description: Session started
+          headers:
+            Location:
+              description: URL of the session
+              schema: { type: string, format: uri }
+              example: /api/v1/sessions/9b1c77aa-0f2d-4a66-8f31-20b5c6d8e912
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StartExamResponse' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  # -------------------------------------------------------------- sessions
+  /sessions/{sid}/answers/{qid}:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/QuestionId'
+      - $ref: '#/components/parameters/StudentIdHeader'
+    put:
+      tags: [sessions]
+      summary: Save or replace the answer to one question
+      operationId: saveAnswer
+      description: |
+        Upsert: sending it again replaces the previous answer.
+
+        Accepted only while the session is `IN_PROGRESS` and `now < endsAt + 2s`.
+        Otherwise `409 SESSION_CLOSED`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SaveAnswerRequest' }
+      responses:
+        '204': { description: Saved }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /sessions/{sid}/submit:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/StudentIdHeader'
+    post:
+      tags: [sessions]
+      summary: Hand in the exam
+      operationId: submitExam
+      description: |
+        Safe to repeat: the second call returns exactly the same result, it does not grade twice.
+        Grading is all-or-nothing per question and the grade is out of 20 with 2 decimals,
+        rounded half up (decision 7).
+      responses:
+        '200':
+          description: Submitted and graded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SubmissionResultResponse' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /sessions/{sid}/activity:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/StudentIdHeader'
+    post:
+      tags: [sessions]
+      summary: Report what the student is doing
+      operationId: sendActivity
+      description: |
+        The page sends heartbeats, tab changes and copy/paste here; exam-service forwards the
+        batch to session-service with gRPC `SendActivityEvents` (decision 11).
+
+        Implemented by Raid.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ActivityRequest' }
+      responses:
+        '204': { description: Accepted }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  # --------------------------------------------------------------- results
+  /students/{id}/results:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Student id
+        schema: { type: string, maxLength: 64 }
+        example: S001
+    get:
+      tags: [results]
+      summary: Every grade of one student
+      operationId: getStudentResults
+      responses:
+        '200':
+          description: OK (an empty list if the student has no grade yet)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ResultResponse' }
+
+  # ------------------------------------------------------------------ live
+  /sessions/{sid}/events:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    get:
+      tags: [live]
+      summary: Live stream for the student (SSE)
+      operationId: streamSessionEvents
+      description: |
+        `text/event-stream`. Relays `tick`, `warning` and `closed` from session-service
+        (payloads in `contracts/sse-events.md`).
+
+        The student id travels as a query parameter, not a header, because a browser cannot
+        set headers on an `EventSource` (decision 1).
+
+        After the stream has opened the status is already 200, so a later failure is sent as an
+        `unavailable` event carrying `retryAfterSec`, and the stream ends. The page reconnects
+        itself.
+
+        Implemented by Abedorahmen.
+      parameters:
+        - name: studentId
+          in: query
+          required: true
+          schema: { type: string, maxLength: 64 }
+          example: S001
+      responses:
+        '200':
+          description: The stream is open
+          content:
+            text/event-stream:
+              schema: { type: string }
+              example: |
+                event: tick
+                data: {"remainingMs":1738000,"endsAt":"2026-12-07T10:30:00Z","serverTime":"2026-12-07T10:01:02Z"}
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /exams/{id}/events:
+    parameters:
+      - $ref: '#/components/parameters/ExamId'
+    get:
+      tags: [live]
+      summary: Live stream for the teacher (SSE)
+      operationId: streamExamEvents
+      description: |
+        `text/event-stream`. Relays `alert` and `presence` for every student of the exam, plus a
+        `: keep-alive` comment every 15 seconds (decision 15).
+
+        Implemented by Raid.
+      responses:
+        '200':
+          description: The stream is open
+          content:
+            text/event-stream:
+              schema: { type: string }
+              example: |
+                event: alert
+                data: {"sessionId":"9b1c77aa","studentId":"S103","kind":"PASTE","level":"ALERT","at":"2026-12-07T10:03:11Z"}
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+components:
+
+  parameters:
+    ExamId:
+      name: id
+      in: path
+      required: true
+      description: Exam id
+      schema: { type: string, format: uuid }
+    SessionId:
+      name: sid
+      in: path
+      required: true
+      description: |
+        Session id. The same value is the submission id and the session id everywhere
+        in the system (decision 2).
+      schema: { type: string, format: uuid }
+    QuestionId:
+      name: qid
+      in: path
+      required: true
+      description: Question id
+      schema: { type: string, format: uuid }
+    StudentIdHeader:
+      name: X-Student-Id
+      in: header
+      required: true
+      description: The student making the request. There is no login (decision 1).
+      schema: { type: string, maxLength: 64 }
+      example: S001
+
+  schemas:
+
+    ExamStatus:
+      type: string
+      description: Computed from the dates, never stored (decision 3).
+      enum: [PLANNED, OPEN, CLOSED]
+
+    QuestionType:
+      type: string
+      description: |
+        * `QCM_SINGLE` - one correct choice.
+        * `QCM_MULTI`  - full points only for exactly the correct set.
+        * `SHORT`      - normalised exact match against the accepted answers.
+      enum: [QCM_SINGLE, QCM_MULTI, SHORT]
+
+    CreateExamRequest:
+      type: object
+      required: [title, courseCode, opensAt, closesAt, durationMinutes]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+          example: SOA mid-term
+        courseCode:
+          type: string
+          minLength: 1
+          maxLength: 32
+          description: Must match a course known to the registrar.
+          example: SOA101
+        opensAt:
+          type: string
+          format: date-time
+          description: Must be in the future and before `closesAt`.
+          example: '2026-12-07T09:00:00Z'
+        closesAt:
+          type: string
+          format: date-time
+          example: '2026-12-07T12:00:00Z'
+        durationMinutes:
+          type: integer
+          minimum: 1
+          maximum: 480
+          description: How long one student has, once started.
+          example: 90
+
+    ExamResponse:
+      type: object
+      required: [id, title, courseCode, opensAt, closesAt, durationMinutes, status]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        courseCode: { type: string }
+        opensAt: { type: string, format: date-time }
+        closesAt: { type: string, format: date-time }
+        durationMinutes: { type: integer }
+        status: { $ref: '#/components/schemas/ExamStatus' }
+        questions:
+          type: array
+          items: { $ref: '#/components/schemas/QuestionResponse' }
+
+    ChoiceRequest:
+      type: object
+      required: [label, correct]
+      properties:
+        label:
+          type: string
+          minLength: 1
+          example: Loose coupling
+        correct:
+          type: boolean
+          writeOnly: true
+          description: Accepted on create, never returned.
+
+    CreateQuestionRequest:
+      type: object
+      required: [type, text, points]
+      properties:
+        type: { $ref: '#/components/schemas/QuestionType' }
+        text:
+          type: string
+          minLength: 1
+          example: Which of these is a goal of SOA?
+        points:
+          type: number
+          format: double
+          minimum: 0
+          exclusiveMinimum: true
+          example: 2
+        choices:
+          type: array
+          description: Required for QCM types; at least 2 items, at least 1 correct.
+          minItems: 2
+          items: { $ref: '#/components/schemas/ChoiceRequest' }
+        acceptedAnswers:
+          type: array
+          description: Required for SHORT. Compared after trim, lowercase, accent removal and space collapsing.
+          minItems: 1
+          writeOnly: true
+          items: { type: string }
+
+    ChoiceResponse:
+      type: object
+      required: [id, label]
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: string }
+
+    QuestionResponse:
+      type: object
+      description: Never carries the correct choices or the accepted answers.
+      required: [id, type, text, points]
+      properties:
+        id: { type: string, format: uuid }
+        type: { $ref: '#/components/schemas/QuestionType' }
+        text: { type: string }
+        points: { type: number, format: double }
+        choices:
+          type: array
+          items: { $ref: '#/components/schemas/ChoiceResponse' }
+
+    SaveAnswerRequest:
+      type: object
+      description: |
+        Send `choiceIds` for a QCM question, or `text` for a SHORT one. Exactly one of the two.
+        An empty `choiceIds` array means "no answer" and is accepted.
+      properties:
+        choiceIds:
+          type: array
+          items: { type: string, format: uuid }
+        text:
+          type: string
+          maxLength: 2000
+      oneOf:
+        - required: [choiceIds]
+        - required: [text]
+
+    StartExamResponse:
+      type: object
+      required: [sessionId, endsAt, serverTime]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+          description: Also the submission id (decision 2).
+        endsAt:
+          type: string
+          format: date-time
+          description: '`min(start + duration, closesAt)` (decision 4). Computed by session-service.'
+        serverTime:
+          type: string
+          format: date-time
+          description: So the page can show the clock without trusting the device clock.
+
+    SubmissionResultResponse:
+      type: object
+      required: [sessionId, examId, status, grade20, submittedAt]
+      properties:
+        sessionId: { type: string, format: uuid }
+        examId: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [SUBMITTED, EXPIRED]
+        grade20:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 20
+          description: Out of 20, 2 decimals, rounded half up.
+          example: 14.5
+        submittedAt: { type: string, format: date-time }
+
+    ResultResponse:
+      type: object
+      required: [examId, courseCode, examTitle, grade20, gradeStatus]
+      properties:
+        examId: { type: string, format: uuid }
+        courseCode: { type: string }
+        examTitle: { type: string }
+        grade20: { type: number, format: double }
+        gradeStatus:
+          type: string
+          description: Where the grade is in its publishing lifecycle (decision 8).
+          enum: [COMPUTED, PUBLISH_PENDING, PUBLISHED, PUBLISH_REJECTED]
+        publishedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    ActivityEventType:
+      type: string
+      enum: [HEARTBEAT, TAB_HIDDEN, TAB_VISIBLE, COPY, PASTE]
+
+    ActivityEvent:
+      type: object
+      required: [type, at]
+      properties:
+        type: { $ref: '#/components/schemas/ActivityEventType' }
+        at:
+          type: string
+          format: date-time
+          description: When it happened in the browser.
+
+    ActivityRequest:
+      type: object
+      required: [events]
+      properties:
+        events:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items: { $ref: '#/components/schemas/ActivityEvent' }
+
+    ProblemDetail:
+      type: object
+      description: |
+        RFC 7807 problem, as produced by Spring's `ProblemDetail`, plus our own `code`.
+        Clients branch on `code`, never on `detail`. Stack traces are never included.
+        The full list of codes is in `contracts/errors.md`.
+      required: [status, code]
+      properties:
+        type: { type: string, format: uri, example: 'about:blank' }
+        title: { type: string, example: Forbidden }
+        status: { type: integer, example: 403 }
+        detail: { type: string, example: Student S002 has unpaid fees for SOA101 }
+        code:
+          type: string
+          enum:
+            - VALIDATION_FAILED
+            - STUDENT_NOT_ENROLLED
+            - FEES_UNPAID
+            - NOT_SESSION_OWNER
+            - EXAM_NOT_FOUND
+            - QUESTION_NOT_FOUND
+            - SESSION_NOT_FOUND
+            - EXAM_NOT_EDITABLE
+            - SESSION_ALREADY_EXISTS
+            - SESSION_CLOSED
+            - OUTSIDE_EXAM_WINDOW
+            - INVALID_ANSWER
+            - REGISTRAR_UNAVAILABLE
+            - SESSION_SERVICE_UNAVAILABLE
+
+  responses:
+    BadRequest:
+      description: '400 - `VALIDATION_FAILED`'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+    Forbidden:
+      description: '403 - `STUDENT_NOT_ENROLLED`, `FEES_UNPAID` or `NOT_SESSION_OWNER`'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+    NotFound:
+      description: '404 - `EXAM_NOT_FOUND`, `QUESTION_NOT_FOUND` or `SESSION_NOT_FOUND`'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+    Conflict:
+      description: '409 - `EXAM_NOT_EDITABLE`, `SESSION_ALREADY_EXISTS` or `SESSION_CLOSED`'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+    Unprocessable:
+      description: '422 - `OUTSIDE_EXAM_WINDOW` or `INVALID_ANSWER`'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
+    Unavailable:
+      description: '503 - `REGISTRAR_UNAVAILABLE` or `SESSION_SERVICE_UNAVAILABLE`'
+      headers:
+        Retry-After:
+          description: Seconds to wait before trying again. Always sent on 503.
+          required: true
+          schema: { type: integer, example: 5 }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ProblemDetail' }
