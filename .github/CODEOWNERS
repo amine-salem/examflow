@@ -1,0 +1,22 @@
+# ExamFlow - review ownership
+#
+# @amine-salem (team lead) is the sole approver for every path in this
+# repository. With "Require review from Code Owners" enabled on main,
+# only an approving review from @amine-salem satisfies branch protection.
+# Other collaborators may still submit reviews, and their comments are
+# welcome, but their approvals do not unblock a merge.
+#
+# Note this file governs APPROVAL only. Who is allowed to *write* which
+# folder is defined in the team work plan, sections 7-10, and is unchanged:
+#   api-gateway/, exam-service/   Amine
+#   registrar-service/            Talel
+#   session-service/              Abedorahmen (+ monitoring/ Raid)
+#   exam-simulator/               Raid
+#   contracts/                    shared - needs a contract/ PR
+#
+# Because GitHub does not let an author approve their own pull request,
+# "Include administrators" is deliberately off on main so that Amine can
+# merge his own work. Every pull request from anyone else still requires
+# his approval.
+
+*  @amine-salem
