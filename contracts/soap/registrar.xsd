@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns:tns="http://examflow.tn/registrar/v1"
+           targetNamespace="http://examflow.tn/registrar/v1"
+           elementFormDefault="qualified">
+
+  <!-- ============ Simple types (value rules) ============ -->
+
+  <xs:simpleType name="StudentIdType">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1"/>
+      <xs:maxLength value="64"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="CourseCodeType">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1"/>
+      <xs:maxLength value="32"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="ExamIdType">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1"/>
+      <xs:maxLength value="64"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- Grade out of 20, at most 2 decimals -->
+  <xs:simpleType name="GradeValueType">
+    <xs:restriction base="xs:decimal">
+      <xs:minInclusive value="0"/>
+      <xs:maxInclusive value="20"/>
+      <xs:fractionDigits value="2"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="GradeStatusType">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="NOT_PUBLISHED"/>
+      <xs:enumeration value="PUBLISHED"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- The 4 business faults -->
+  <xs:simpleType name="FaultCodeType">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="STUDENT_NOT_ENROLLED"/>
+      <xs:enumeration value="FEES_UNPAID"/>
+      <xs:enumeration value="EXAM_PERIOD_CLOSED"/>
+      <xs:enumeration value="GRADE_ALREADY_PUBLISHED"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- ============ Operation 1: CheckEligibility ============ -->
+
+  <xs:element name="CheckEligibilityRequest">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="studentId" type="tns:StudentIdType"/>
+        <xs:element name="courseCode" type="tns:CourseCodeType"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="CheckEligibilityResponse">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="eligible" type="xs:boolean"/>
+        <xs:element name="checkedAt" type="xs:dateTime"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- ============ Operation 2: PublishGrade ============ -->
+
+  <xs:element name="PublishGradeRequest">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="examId" type="tns:ExamIdType"/>
+        <xs:element name="studentId" type="tns:StudentIdType"/>
+        <xs:element name="courseCode" type="tns:CourseCodeType"/>
+        <xs:element name="grade" type="tns:GradeValueType"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="PublishGradeResponse">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="status" type="tns:GradeStatusType"/>
+        <xs:element name="replayed" type="xs:boolean"/>
+        <xs:element name="publishedAt" type="xs:dateTime"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- ============ Operation 3: GetGradeStatus ============ -->
+
+  <xs:element name="GetGradeStatusRequest">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="examId" type="tns:ExamIdType"/>
+        <xs:element name="studentId" type="tns:StudentIdType"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="GetGradeStatusResponse">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="status" type="tns:GradeStatusType"/>
+        <!-- Only present when status = PUBLISHED -->
+        <xs:element name="grade" type="tns:GradeValueType" minOccurs="0"/>
+        <xs:element name="publishedAt" type="xs:dateTime" minOccurs="0"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- ============ Fault detail ============ -->
+  <!-- Every SOAP fault carries this element in its detail.
+       The client reads <code>, never the fault text. -->
+
+  <xs:element name="RegistrarFault">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="code" type="tns:FaultCodeType"/>
+        <xs:element name="message" type="xs:string"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+</xs:schema>
