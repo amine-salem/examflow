@@ -1,11 +1,15 @@
 package tn.examflow.registrar.config;
 
+import java.util.List;
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.ws.config.annotation.EnableWs;
+import org.springframework.ws.config.annotation.WsConfigurerAdapter;
+import org.springframework.ws.server.EndpointInterceptor;
+import org.springframework.ws.soap.server.endpoint.interceptor.PayloadValidatingInterceptor;
 import org.springframework.ws.transport.http.MessageDispatcherServlet;
 import org.springframework.ws.wsdl.wsdl11.DefaultWsdl11Definition;
 import org.springframework.xml.xsd.SimpleXsdSchema;
@@ -15,11 +19,11 @@ import org.springframework.xml.xsd.XsdSchema;
  * SOAP configuration of the registrar (contract-first).
  *
  * <p>The contract is contracts/soap/registrar.xsd. The WSDL is generated from it
- * and served at /ws/registrar.wsdl.
+ * and served at /ws/registrar.wsdl. Every message is validated against it.
  */
 @EnableWs
 @Configuration
-public class WebServiceConfig {
+public class WebServiceConfig extends WsConfigurerAdapter {
 
     /** Namespace of the contract (must match the targetNamespace of registrar.xsd). */
     public static final String NAMESPACE = "http://examflow.tn/registrar/v1";
@@ -65,5 +69,24 @@ public class WebServiceConfig {
         // still returned inside every SOAP fault at runtime.
         wsdl.setFaultSuffix("NoSuchFaultSuffix");
         return wsdl;
+    }
+
+    /**
+     * Checks every request AND every response against registrar.xsd. A request that
+     * breaks the contract (grade 25, missing field...) is refused with a Client fault
+     * before any of our code runs.
+     */
+    @Bean
+    public PayloadValidatingInterceptor payloadValidatingInterceptor(XsdSchema registrarSchema) {
+        PayloadValidatingInterceptor interceptor = new PayloadValidatingInterceptor();
+        interceptor.setXsdSchema(registrarSchema);
+        interceptor.setValidateRequest(true);
+        interceptor.setValidateResponse(true);
+        return interceptor;
+    }
+
+    @Override
+    public void addInterceptors(List<EndpointInterceptor> interceptors) {
+        interceptors.add(payloadValidatingInterceptor(registrarSchema()));
     }
 }
