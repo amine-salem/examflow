@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+package session.v1;
+
+option java_multiple_files = true;
+option java_package = "tn.examflow.session.v1";
+
+import "session/v1/session.proto";
+
+service MonitoringService {
+  // The student sends many events, then gets one summary back
+  rpc SendActivityEvents(stream ActivityEvent) returns (ActivitySummary);
+  // Both sides talk continuously
+  rpc LiveExam(stream LiveExamRequest) returns (stream SessionEvent);
+}
+
+// The answer to SendActivityEvents
+message ActivitySummary {
+  int32 events_received = 1;
+  int32 warnings_raised = 2;
+  int32 alerts_raised = 3;
+}
+
+// The first message of LiveExam: "I am this student, in this session"
+message Join {
+  string session_id = 1;
+  string student_id = 2;
+}
+
+// Each message on LiveExam is either a Join or an ActivityEvent
+message LiveExamRequest {
+  oneof request {
+    Join join = 1;
+    ActivityEvent event = 2;
+  }
+}
