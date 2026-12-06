@@ -21,8 +21,9 @@ spring:
   jpa:
     open-in-view: false
     hibernate:
-      # Flyway owns the schema. Hibernate must never alter it.
-      ddl-auto: none
+      # Flyway owns the schema. Hibernate must never alter it: "validate" only
+      # checks at startup that every entity matches a real table and columns.
+      ddl-auto: validate
     properties:
       hibernate:
         jdbc:
