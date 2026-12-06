@@ -76,6 +76,19 @@
   </dependencies>
 
   <build>
+    <resources>
+      <resource>
+        <directory>src/main/resources</directory>
+      </resource>
+      <!-- The XSD stays in contracts/soap (never copied into the service folder).
+           This puts it on the classpath so the WSDL can be built from it. -->
+      <resource>
+        <directory>${project.basedir}/../contracts/soap</directory>
+        <includes>
+          <include>registrar.xsd</include>
+        </includes>
+      </resource>
+    </resources>
     <plugins>
       <!-- 9. Contract-first: generate Java classes from ../contracts/soap/registrar.xsd -->
       <plugin>
