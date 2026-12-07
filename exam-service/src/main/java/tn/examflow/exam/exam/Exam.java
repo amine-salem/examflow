@@ -11,7 +11,9 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -45,10 +47,19 @@ public class Exam {
     @Column(name = "duration_minutes", nullable = false)
     private int durationMinutes;
 
+    /**
+     * A {@link Set}, not a {@link java.util.List}, and that is load-bearing.
+     *
+     * <p>{@code GET /exams/{id}} needs the exam, its questions and their choices in one fetch
+     * graph. Hibernate refuses to fetch-join two un-indexed {@code List}s in a single query - it
+     * throws {@code MultipleBagFetchException} at startup, not at request time - so if both this
+     * collection and {@code Question.choices} were lists the service would not boot. A {@code Set}
+     * with {@code @OrderBy} keeps the teacher's ordering without being a bag.
+     */
     @OneToMany(mappedBy = "exam", cascade = CascadeType.ALL, orphanRemoval = true,
             fetch = FetchType.LAZY)
     @OrderBy("position ASC")
-    private List<Question> questions = new ArrayList<>();
+    private Set<Question> questions = new LinkedHashSet<>();
 
     /** Required by JPA. */
     protected Exam() {
@@ -131,8 +142,9 @@ public class Exam {
         return durationMinutes;
     }
 
+    /** In {@code position} order, as a list, because that is what the response DTO needs. */
     public List<Question> getQuestions() {
-        return Collections.unmodifiableList(questions);
+        return Collections.unmodifiableList(new ArrayList<>(questions));
     }
 
     /** The exam's duration in seconds, which is what {@code SessionPort.open} takes. */

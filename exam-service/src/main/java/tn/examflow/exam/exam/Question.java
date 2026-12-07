@@ -57,10 +57,12 @@ public class Question {
     @Column(name = "position", nullable = false)
     private int position;
 
+    /** A {@link Set} for the same reason as {@code Exam.questions}: two bags in one fetch
+     * graph is {@code MultipleBagFetchException} at startup. */
     @OneToMany(mappedBy = "question", cascade = CascadeType.ALL, orphanRemoval = true,
             fetch = FetchType.LAZY)
     @OrderBy("position ASC")
-    private List<Choice> choices = new ArrayList<>();
+    private Set<Choice> choices = new LinkedHashSet<>();
 
     /**
      * The accepted answers of a SHORT question. A child table rather than a single column, so the
@@ -123,8 +125,9 @@ public class Question {
         return position;
     }
 
+    /** In {@code position} order, as a list, because that is what the response DTO needs. */
     public List<Choice> getChoices() {
-        return Collections.unmodifiableList(choices);
+        return Collections.unmodifiableList(new ArrayList<>(choices));
     }
 
     public Set<String> getAcceptedAnswers() {
