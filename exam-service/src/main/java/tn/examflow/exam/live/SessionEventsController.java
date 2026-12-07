@@ -13,16 +13,19 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import tn.examflow.exam.port.DependencyUnavailable;
 import tn.examflow.exam.port.SessionEvent;
 import tn.examflow.exam.port.SessionPort;
+import tn.examflow.exam.port.SubmissionAccess;
 
 import java.io.IOException;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
-import java.util.concurrent.TimeUnit;
 
 /**
  * The student's live stream: {@code GET /api/v1/sessions/{sid}/events}.
  *
  * <p>Originally written by Abedorahmen (plan section 9). Payload shapes corrected by Amine on
- * Day 4 to match section 6.5; the lifecycle wiring below was already right.
+ * Day 4 to match section 6.5, and the ownership check added by Amine once the domain landed; the
+ * lifecycle wiring below was already right.
  *
  * <p>The student id arrives as a query parameter rather than the {@code X-Student-Id} header
  * every other endpoint uses, because a browser cannot set headers on an {@code EventSource}
@@ -37,30 +40,52 @@ public class SessionEventsController {
 
     private static final Logger log = LoggerFactory.getLogger(SessionEventsController.class);
 
-    /** Long enough to outlast an exam; the page reconnects by itself if it ever fires. */
-    private static final long STREAM_TIMEOUT_MS = TimeUnit.HOURS.toMillis(4);
+    /** How long after {@code endsAt} the stream stays open, so the last tick can arrive. */
+    private static final Duration STREAM_GRACE = Duration.ofSeconds(60);
+
+    /**
+     * Floor for the emitter timeout.
+     *
+     * <p>Not cosmetic: {@code new SseEmitter(0L)} means "never time out" and a negative value is
+     * worse, so an already-expired session must still get a short-lived stream rather than an
+     * immortal or broken one. It needs to live long enough to deliver the {@code closed} event.
+     */
+    private static final long MIN_TIMEOUT_MS = 5_000L;
 
     private final SessionPort sessionPort;
+    private final SubmissionAccess submissionAccess;
+    private final Clock clock;
 
-    public SessionEventsController(SessionPort sessionPort) {
+    public SessionEventsController(SessionPort sessionPort, SubmissionAccess submissionAccess,
+                                   Clock clock) {
         this.sessionPort = sessionPort;
+        this.submissionAccess = submissionAccess;
+        this.clock = clock;
     }
 
     @GetMapping(value = "/{sid}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter streamEvents(@PathVariable String sid, @RequestParam String studentId) {
 
-        // Probe the session before opening the stream. Section 6.2 lists 403, 404 and 503 on
-        // this endpoint, and those statuses are only sendable while the status line is still
-        // open - once the first event is written the response is 200 forever. getState throws
-        // SessionNotFound or DependencyUnavailable, which the advice turns into 404 or 503.
-        //
-        // The 403 half is still missing: it needs SubmissionAccess.requireOwner(sid, studentId),
-        // which has no implementation until the domain lands on feat/exam-domain. Until then any
-        // student who guesses a session id can watch it, so this must not ship to the demo
-        // without that call added here.
+        // Ownership first, and the order is the point. This is a local indexed read that yields
+        // 403 NOT_SESSION_OWNER or 404 SESSION_NOT_FOUND (section 6.2). The probe below is a
+        // remote call that can yield 503. Probing first would mean an unauthorised caller
+        // triggers a gRPC call, and while session-service is down a 503 would mask the 403 the
+        // contract requires.
+        submissionAccess.requireOwner(sid, studentId);
+
+        // Then probe the session. Those three statuses can only be sent while the status line is
+        // still open: once the first event is written the response is 200 forever. getState
+        // throws SessionNotFound or DependencyUnavailable, which the advice turns into 404 or 503.
         sessionPort.getState(sid);
 
-        SseEmitter emitter = new SseEmitter(STREAM_TIMEOUT_MS);
+        // Size the emitter from the submission's own endsAt, as SubmissionAccess.endsAt
+        // documents, instead of a flat four hours: Tomcat otherwise cuts the stream early, and an
+        // exam-length timeout leaks a thread for hours after a student has finished.
+        Instant endsAt = submissionAccess.endsAt(sid);
+        long timeoutMs = Math.max(MIN_TIMEOUT_MS,
+                Duration.between(Instant.now(clock), endsAt.plus(STREAM_GRACE)).toMillis());
+
+        SseEmitter emitter = new SseEmitter(timeoutMs);
 
         SessionPort.Subscription subscription =
                 sessionPort.watchSession(sid, new SessionPort.Listener() {
@@ -68,7 +93,7 @@ public class SessionEventsController {
                     @Override
                     public void onEvent(SessionEvent event) {
                         try {
-                            send(emitter, event);
+                            send(emitter, event, endsAt);
                         } catch (IOException e) {
                             // The browser is gone. Completing triggers onCompletion below,
                             // which cancels the gRPC stream.
@@ -120,11 +145,18 @@ public class SessionEventsController {
      * final {@code else} logs anything unrecognised instead of dropping it quietly - the
      * cheapest substitute for the exhaustiveness check Java 21 would give for free.
      */
-    private static void send(SseEmitter emitter, SessionEvent event) throws IOException {
+    private static void send(SseEmitter emitter, SessionEvent event, Instant endsAt)
+            throws IOException {
         if (event instanceof SessionEvent.TimerTick tick) {
+            // Section 6.5 wants endsAt on every tick, but session.proto's TimerTick carries only
+            // remaining_ms, so the adapter can only pass null. No contract change is needed to
+            // fix that: endsAt is this service's own stored value, which is exactly why section
+            // 6.7 put endsAt(sid) on SubmissionAccess. Prefer the event's value if a later
+            // contract adds one.
+            Instant tickEndsAt = tick.endsAt() != null ? tick.endsAt() : endsAt;
             emitter.send(SseEmitter.event()
                     .name("tick")
-                    .data(new Tick(tick.remainingMs(), tick.endsAt(), tick.serverTime()),
+                    .data(new Tick(tick.remainingMs(), tickEndsAt, tick.serverTime()),
                             MediaType.APPLICATION_JSON));
 
         } else if (event instanceof SessionEvent.Warning warning) {
