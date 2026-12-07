@@ -1,5 +1,13 @@
+# gRPC client settings for session-service.
+#
+# Owner: Abedorahmen (plan section 4.1 - each person owns their own settings file, and
+# exam-service's application.yml imports this one). Host made overridable by Amine on Day 4.
+#
+# The address was hardcoded to localhost, which is right when you run both services from an
+# IDE and wrong under docker compose, where session-service is reached by its service name on
+# the examflow-net network. The default keeps local development working unchanged.
 grpc:
   client:
     session-service:
-      address: 'static://localhost:9090'
+      address: 'static://${SESSION_SERVICE_HOST:localhost}:${SESSION_SERVICE_GRPC_PORT:9090}'
       negotiation-type: plaintext
