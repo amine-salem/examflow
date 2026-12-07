@@ -35,10 +35,20 @@ public class Answer {
     @Column(name = "text")
     private String text;
 
+    // referencedColumnName is not decoration. A multi-column joinColumns list is matched
+    // POSITIONALLY against the owner's key columns, and Hibernate 6 orders an embeddable's
+    // attributes alphabetically - so AnswerId's key reads (question_id, submission_id) even
+    // though the class declares submissionId first. Without the two referencedColumnName
+    // values below, the pair is bound swapped: every insert writes the question id into
+    // submission_id and fails on fk_answer_choice_answer. Naming both ends makes the binding
+    // independent of attribute order, and ddl-auto: validate cannot catch the mistake because
+    // both columns are uuid.
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "answer_choice", joinColumns = {
-            @JoinColumn(name = "submission_id", nullable = false),
-            @JoinColumn(name = "question_id", nullable = false)
+            @JoinColumn(name = "submission_id", referencedColumnName = "submission_id",
+                    nullable = false),
+            @JoinColumn(name = "question_id", referencedColumnName = "question_id",
+                    nullable = false)
     })
     @Column(name = "choice_id", nullable = false)
     private Set<UUID> choiceIds = new LinkedHashSet<>();
