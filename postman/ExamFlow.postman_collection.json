@@ -1,0 +1,449 @@
+{
+  "info": {
+    "name": "ExamFlow API & SOAP",
+    "_postman_id": "7f6c9d10-1b42-4e7e-9c83-examflow0001",
+    "description": "ExamFlow Postman collection (owner: Talel, plan section 8 & 14).\n- REST endpoints go through api-gateway (http://localhost:8080/api/v1)\n- SOAP endpoints target registrar-service (http://localhost:8083/ws)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080/api/v1" },
+    { "key": "registrarUrl", "value": "http://localhost:8083/ws" },
+    { "key": "examId", "value": "" },
+    { "key": "questionId", "value": "" },
+    { "key": "choiceId1", "value": "" },
+    { "key": "sessionId", "value": "" },
+    { "key": "opensAt", "value": "" },
+    { "key": "closesAt", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "1. REST via Gateway",
+      "item": [
+        {
+          "name": "01 Create exam",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const now = Date.now();",
+                  "pm.collectionVariables.set('opensAt', new Date(now + 60 * 1000).toISOString());",
+                  "pm.collectionVariables.set('closesAt', new Date(now + 2 * 60 * 60 * 1000).toISOString());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201 Created', () => pm.response.to.have.status(201));",
+                  "const json = pm.response.json();",
+                  "pm.collectionVariables.set('examId', json.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"SOA & Web Services Exam\",\n  \"courseCode\": \"SOA101\",\n  \"opensAt\": \"{{opensAt}}\",\n  \"closesAt\": \"{{closesAt}}\",\n  \"durationMinutes\": 3\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/exams",
+              "host": ["{{baseUrl}}"],
+              "path": ["exams"]
+            }
+          }
+        },
+        {
+          "name": "02 Add questions (QCM_SINGLE)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201 Created', () => pm.response.to.have.status(201));",
+                  "const json = pm.response.json();",
+                  "pm.collectionVariables.set('questionId', json.id);",
+                  "if (json.choices && json.choices.length > 0) {",
+                  "  pm.collectionVariables.set('choiceId1', json.choices[0].id);",
+                  "}",
+                  "pm.test('Correct answer key is never returned', () => {",
+                  "  pm.expect(JSON.stringify(json)).to.not.include('\"correct\"');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"QCM_SINGLE\",\n  \"text\": \"Which style uses a WSDL/XSD contract and SOAP fault details?\",\n  \"points\": 2,\n  \"choices\": [\n    { \"label\": \"SOAP contract-first\", \"correct\": true },\n    { \"label\": \"SSE\", \"correct\": false },\n    { \"label\": \"WebSocket\", \"correct\": false }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/exams/{{examId}}/questions",
+              "host": ["{{baseUrl}}"],
+              "path": ["exams", "{{examId}}", "questions"]
+            }
+          }
+        },
+        {
+          "name": "02b Add question (QCM_MULTI)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"QCM_MULTI\",\n  \"text\": \"Which protocols are used in ExamFlow?\",\n  \"points\": 4,\n  \"choices\": [\n    { \"label\": \"REST\", \"correct\": true },\n    { \"label\": \"gRPC\", \"correct\": true },\n    { \"label\": \"SOAP\", \"correct\": true },\n    { \"label\": \"FTP\", \"correct\": false }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/exams/{{examId}}/questions",
+              "host": ["{{baseUrl}}"],
+              "path": ["exams", "{{examId}}", "questions"]
+            }
+          }
+        },
+        {
+          "name": "02c Add question (SHORT)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"SHORT\",\n  \"text\": \"Name the XML schema file defining the registrar SOAP contract.\",\n  \"points\": 2,\n  \"acceptedAnswers\": [\"registrar.xsd\", \"contracts/soap/registrar.xsd\"]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/exams/{{examId}}/questions",
+              "host": ["{{baseUrl}}"],
+              "path": ["exams", "{{examId}}", "questions"]
+            }
+          }
+        },
+        {
+          "name": "03 Get exam (no correct answers)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "const raw = pm.response.text();",
+                  "pm.test('Never leaks correct answers', () => {",
+                  "  pm.expect(raw).to.not.include('\"correct\"');",
+                  "  pm.expect(raw).to.not.include('acceptedAnswers');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/exams/{{examId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["exams", "{{examId}}"]
+            }
+          }
+        },
+        {
+          "name": "04 Update exam (while PLANNED)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"SOA & Web Services Exam (Updated)\",\n  \"courseCode\": \"SOA101\",\n  \"opensAt\": \"{{opensAt}}\",\n  \"closesAt\": \"{{closesAt}}\",\n  \"durationMinutes\": 3\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/exams/{{examId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["exams", "{{examId}}"]
+            }
+          }
+        },
+        {
+          "name": "05 Start exam - S002 fees unpaid (Demo step 2 -> 403 FEES_UNPAID)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403 Forbidden', () => pm.response.to.have.status(403));",
+                  "pm.test('ProblemDetail code is FEES_UNPAID', () => {",
+                  "  pm.expect(pm.response.json().code).to.eql('FEES_UNPAID');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "X-Student-Id", "value": "S002" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/exams/{{examId}}/start",
+              "host": ["{{baseUrl}}"],
+              "path": ["exams", "{{examId}}", "start"]
+            }
+          }
+        },
+        {
+          "name": "06 Start exam - S003 not enrolled (403 STUDENT_NOT_ENROLLED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403 Forbidden', () => pm.response.to.have.status(403));",
+                  "pm.test('ProblemDetail code is STUDENT_NOT_ENROLLED', () => {",
+                  "  pm.expect(pm.response.json().code).to.eql('STUDENT_NOT_ENROLLED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "X-Student-Id", "value": "S003" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/exams/{{examId}}/start",
+              "host": ["{{baseUrl}}"],
+              "path": ["exams", "{{examId}}", "start"]
+            }
+          }
+        },
+        {
+          "name": "07 Start exam - S001 normal student (201 Created)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201 Created', () => pm.response.to.have.status(201));",
+                  "const json = pm.response.json();",
+                  "pm.collectionVariables.set('sessionId', json.sessionId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "X-Student-Id", "value": "S001" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/exams/{{examId}}/start",
+              "host": ["{{baseUrl}}"],
+              "path": ["exams", "{{examId}}", "start"]
+            }
+          }
+        },
+        {
+          "name": "08 Save answer (QCM)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Student-Id", "value": "S001" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"choiceIds\": [\"{{choiceId1}}\"]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/sessions/{{sessionId}}/answers/{{questionId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["sessions", "{{sessionId}}", "answers", "{{questionId}}"]
+            }
+          }
+        },
+        {
+          "name": "09 Send activity events",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Student-Id", "value": "S001" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"events\": [\n    { \"type\": \"HEARTBEAT\", \"at\": \"{{$isoTimestamp}}\" }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/sessions/{{sessionId}}/activity",
+              "host": ["{{baseUrl}}"],
+              "path": ["sessions", "{{sessionId}}", "activity"]
+            }
+          }
+        },
+        {
+          "name": "10 Submit exam",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "X-Student-Id", "value": "S001" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/sessions/{{sessionId}}/submit",
+              "host": ["{{baseUrl}}"],
+              "path": ["sessions", "{{sessionId}}", "submit"]
+            }
+          }
+        },
+        {
+          "name": "11 Get student results (S001)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/students/S001/results",
+              "host": ["{{baseUrl}}"],
+              "path": ["students", "S001", "results"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Registrar SOAP",
+      "item": [
+        {
+          "name": "Get WSDL",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{registrarUrl}}/registrar.wsdl",
+              "host": ["{{registrarUrl}}"],
+              "path": ["registrar.wsdl"]
+            }
+          }
+        },
+        {
+          "name": "SOAP 1 - CheckEligibility (S001 eligible)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "text/xml; charset=utf-8" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "<soapenv:Envelope xmlns:soapenv=\"http://schemas.xmlsoap.org/soap/envelope/\"\n                  xmlns:reg=\"http://examflow.tn/registrar/v1\">\n  <soapenv:Header/>\n  <soapenv:Body>\n    <reg:CheckEligibilityRequest>\n      <reg:studentId>S001</reg:studentId>\n      <reg:courseCode>SOA101</reg:courseCode>\n    </reg:CheckEligibilityRequest>\n  </soapenv:Body>\n</soapenv:Envelope>"
+            },
+            "url": {
+              "raw": "{{registrarUrl}}",
+              "host": ["{{registrarUrl}}"]
+            }
+          }
+        },
+        {
+          "name": "SOAP 1b - CheckEligibility (S002 -> FEES_UNPAID)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "text/xml; charset=utf-8" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "<soapenv:Envelope xmlns:soapenv=\"http://schemas.xmlsoap.org/soap/envelope/\"\n                  xmlns:reg=\"http://examflow.tn/registrar/v1\">\n  <soapenv:Header/>\n  <soapenv:Body>\n    <reg:CheckEligibilityRequest>\n      <reg:studentId>S002</reg:studentId>\n      <reg:courseCode>SOA101</reg:courseCode>\n    </reg:CheckEligibilityRequest>\n  </soapenv:Body>\n</soapenv:Envelope>"
+            },
+            "url": {
+              "raw": "{{registrarUrl}}",
+              "host": ["{{registrarUrl}}"]
+            }
+          }
+        },
+        {
+          "name": "SOAP 1c - CheckEligibility (S003 -> STUDENT_NOT_ENROLLED)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "text/xml; charset=utf-8" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "<soapenv:Envelope xmlns:soapenv=\"http://schemas.xmlsoap.org/soap/envelope/\"\n                  xmlns:reg=\"http://examflow.tn/registrar/v1\">\n  <soapenv:Header/>\n  <soapenv:Body>\n    <reg:CheckEligibilityRequest>\n      <reg:studentId>S003</reg:studentId>\n      <reg:courseCode>SOA101</reg:courseCode>\n    </reg:CheckEligibilityRequest>\n  </soapenv:Body>\n</soapenv:Envelope>"
+            },
+            "url": {
+              "raw": "{{registrarUrl}}",
+              "host": ["{{registrarUrl}}"]
+            }
+          }
+        },
+        {
+          "name": "SOAP 2 - PublishGrade (SOA101 normal / idempotent replay)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "text/xml; charset=utf-8" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "<soapenv:Envelope xmlns:soapenv=\"http://schemas.xmlsoap.org/soap/envelope/\"\n                  xmlns:reg=\"http://examflow.tn/registrar/v1\">\n  <soapenv:Header/>\n  <soapenv:Body>\n    <reg:PublishGradeRequest>\n      <reg:examId>{{examId}}</reg:examId>\n      <reg:studentId>S001</reg:studentId>\n      <reg:courseCode>SOA101</reg:courseCode>\n      <reg:grade>16.50</reg:grade>\n    </reg:PublishGradeRequest>\n  </soapenv:Body>\n</soapenv:Envelope>"
+            },
+            "url": {
+              "raw": "{{registrarUrl}}",
+              "host": ["{{registrarUrl}}"]
+            }
+          }
+        },
+        {
+          "name": "SOAP 2b - PublishGrade (OLD100 -> EXAM_PERIOD_CLOSED)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "text/xml; charset=utf-8" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "<soapenv:Envelope xmlns:soapenv=\"http://schemas.xmlsoap.org/soap/envelope/\"\n                  xmlns:reg=\"http://examflow.tn/registrar/v1\">\n  <soapenv:Header/>\n  <soapenv:Body>\n    <reg:PublishGradeRequest>\n      <reg:examId>old-exam-1</reg:examId>\n      <reg:studentId>S001</reg:studentId>\n      <reg:courseCode>OLD100</reg:courseCode>\n      <reg:grade>14.00</reg:grade>\n    </reg:PublishGradeRequest>\n  </soapenv:Body>\n</soapenv:Envelope>"
+            },
+            "url": {
+              "raw": "{{registrarUrl}}",
+              "host": ["{{registrarUrl}}"]
+            }
+          }
+        },
+        {
+          "name": "SOAP 3 - GetGradeStatus",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "text/xml; charset=utf-8" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "<soapenv:Envelope xmlns:soapenv=\"http://schemas.xmlsoap.org/soap/envelope/\"\n                  xmlns:reg=\"http://examflow.tn/registrar/v1\">\n  <soapenv:Header/>\n  <soapenv:Body>\n    <reg:GetGradeStatusRequest>\n      <reg:examId>{{examId}}</reg:examId>\n      <reg:studentId>S001</reg:studentId>\n    </reg:GetGradeStatusRequest>\n  </soapenv:Body>\n</soapenv:Envelope>"
+            },
+            "url": {
+              "raw": "{{registrarUrl}}",
+              "host": ["{{registrarUrl}}"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
