@@ -1,0 +1,14 @@
+server:
+  port: 8082
+
+grpc:
+  server:
+    port: 9090
+
+spring:
+  data:
+    mongodb:
+      uri: ${MONGODB_URI:mongodb://localhost:27017/session-db}
+      auto-index-creation: true
+  config:
+    import: optional:classpath:monitoring.yml
