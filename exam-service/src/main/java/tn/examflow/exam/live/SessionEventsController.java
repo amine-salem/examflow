@@ -1,18 +1,44 @@
 package tn.examflow.exam.live;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
-import org.springframework.web.bind.annotation.*;
-import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import org.springframework.stereotype.Controller;
-import tn.examflow.exam.port.SessionPort;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import tn.examflow.exam.port.DependencyUnavailable;
 import tn.examflow.exam.port.SessionEvent;
+import tn.examflow.exam.port.SessionPort;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.util.concurrent.TimeUnit;
 
+/**
+ * The student's live stream: {@code GET /api/v1/sessions/{sid}/events}.
+ *
+ * <p>Originally written by Abedorahmen (plan section 9). Payload shapes corrected by Amine on
+ * Day 4 to match section 6.5; the lifecycle wiring below was already right.
+ *
+ * <p>The student id arrives as a query parameter rather than the {@code X-Student-Id} header
+ * every other endpoint uses, because a browser cannot set headers on an {@code EventSource}
+ * (decision 1, and it is written into the OpenAPI contract).
+ *
+ * <p>Event names and payloads come from section 6.5 and must stay JSON: the page does
+ * {@code JSON.parse(e.data)} on each one.
+ */
 @Controller
 @RequestMapping("/sessions")
 public class SessionEventsController {
+
+    private static final Logger log = LoggerFactory.getLogger(SessionEventsController.class);
+
+    /** Long enough to outlast an exam; the page reconnects by itself if it ever fires. */
+    private static final long STREAM_TIMEOUT_MS = TimeUnit.HOURS.toMillis(4);
 
     private final SessionPort sessionPort;
 
@@ -22,51 +48,114 @@ public class SessionEventsController {
 
     @GetMapping(value = "/{sid}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter streamEvents(@PathVariable String sid, @RequestParam String studentId) {
-        // 1. On crée l'émetteur SSE avec un long timeout (1 heure)
-        SseEmitter emitter = new SseEmitter(TimeUnit.HOURS.toMillis(1));
 
-        // 2. On écoute le service gRPC via l'interface d'Amine
-        SessionPort.Subscription subscription = sessionPort.watchSession(sid, new SessionPort.Listener() {
-            @Override
-            public void onEvent(SessionEvent event) {
-                try {
-                    // On traduit l'événement pour le navigateur
-                    if (event instanceof SessionEvent.TimerTick tick) {
-                        // Envoie "tick" avec le temps restant
-                        emitter.send(SseEmitter.event().name("tick").data(tick.remainingMs()));
-                    } 
-                    else if (event instanceof SessionEvent.Warning warning) {
-                        emitter.send(SseEmitter.event().name("warning").data(warning.message()));
-                    } 
-                    else if (event instanceof SessionEvent.Closed closed) {
-                        emitter.send(SseEmitter.event().name("closed").data(closed.reason()));
-                        emitter.complete(); // Fin du flux
+        // Probe the session before opening the stream. Section 6.2 lists 403, 404 and 503 on
+        // this endpoint, and those statuses are only sendable while the status line is still
+        // open - once the first event is written the response is 200 forever. getState throws
+        // SessionNotFound or DependencyUnavailable, which the advice turns into 404 or 503.
+        //
+        // The 403 half is still missing: it needs SubmissionAccess.requireOwner(sid, studentId),
+        // which has no implementation until the domain lands on feat/exam-domain. Until then any
+        // student who guesses a session id can watch it, so this must not ship to the demo
+        // without that call added here.
+        sessionPort.getState(sid);
+
+        SseEmitter emitter = new SseEmitter(STREAM_TIMEOUT_MS);
+
+        SessionPort.Subscription subscription =
+                sessionPort.watchSession(sid, new SessionPort.Listener() {
+
+                    @Override
+                    public void onEvent(SessionEvent event) {
+                        try {
+                            send(emitter, event);
+                        } catch (IOException e) {
+                            // The browser is gone. Completing triggers onCompletion below,
+                            // which cancels the gRPC stream.
+                            log.debug("stream for session {} closed by the client", sid);
+                            emitter.completeWithError(e);
+                        }
                     }
-                } catch (IOException e) {
-                    emitter.completeWithError(e);
-                }
-            }
 
-            @Override
-            public void onError(Throwable error) {
-                try {
-                    // Si le service gRPC coupe, on prévient le navigateur de se reconnecter
-                    emitter.send(SseEmitter.event().name("unavailable").data("retryAfterSec: 5"));
-                } catch (Exception ignored) {}
-                emitter.completeWithError(error);
-            }
+                    @Override
+                    public void onError(Throwable error) {
+                        // Section 6.5: after the stream is open a failure cannot change the
+                        // status code, so it is reported as an 'unavailable' event and the
+                        // stream ends. The page reconnects on its own.
+                        long retryAfterSec = error instanceof DependencyUnavailable unavailable
+                                ? unavailable.retryAfterSeconds()
+                                : DependencyUnavailable.DEFAULT_RETRY_AFTER.toSeconds();
+                        try {
+                            emitter.send(SseEmitter.event()
+                                    .name("unavailable")
+                                    .data(new Unavailable(retryAfterSec), MediaType.APPLICATION_JSON));
+                        } catch (Exception ignored) {
+                            // Connection already gone; nothing useful left to say.
+                        }
+                        // complete(), not completeWithError(): the response is already 200 and
+                        // the page has been told what to do.
+                        emitter.complete();
+                    }
 
-            @Override
-            public void onCompleted() {
-                emitter.complete();
-            }
-        });
+                    @Override
+                    public void onCompleted() {
+                        emitter.complete();
+                    }
+                });
 
-        // 3. Quand le navigateur ferme la page, on annule le flux gRPC pour ne pas fuiter de mémoire
+        // Whatever ends the stream, stop the gRPC call behind it.
         emitter.onCompletion(subscription::close);
         emitter.onTimeout(subscription::close);
-        emitter.onError((ex) -> subscription.close());
+        emitter.onError(ex -> subscription.close());
 
         return emitter;
     }
+
+    /**
+     * Section 6.5 payloads. Alert and presence belong to the teacher stream, not this one.
+     *
+     * <p>An if/else chain rather than a {@code switch} over the sealed type, because type
+     * patterns in {@code switch} are a preview feature on Java 17 and the stack is pinned to
+     * 17. That means the compiler cannot prove this handles every {@code SessionEvent}, so the
+     * final {@code else} logs anything unrecognised instead of dropping it quietly - the
+     * cheapest substitute for the exhaustiveness check Java 21 would give for free.
+     */
+    private static void send(SseEmitter emitter, SessionEvent event) throws IOException {
+        if (event instanceof SessionEvent.TimerTick tick) {
+            emitter.send(SseEmitter.event()
+                    .name("tick")
+                    .data(new Tick(tick.remainingMs(), tick.endsAt(), tick.serverTime()),
+                            MediaType.APPLICATION_JSON));
+
+        } else if (event instanceof SessionEvent.Warning warning) {
+            emitter.send(SseEmitter.event()
+                    .name("warning")
+                    .data(new Warning(warning.kind(), warning.count(), warning.message()),
+                            MediaType.APPLICATION_JSON));
+
+        } else if (event instanceof SessionEvent.Closed closed) {
+            emitter.send(SseEmitter.event()
+                    .name("closed")
+                    .data(new Closed(closed.reason(), closed.closedAt()),
+                            MediaType.APPLICATION_JSON));
+            emitter.complete();
+
+        } else if (event instanceof SessionEvent.Alert
+                || event instanceof SessionEvent.PresenceChanged) {
+            // Expected and ignored: these are the teacher's exam-wide events, carried by
+            // ExamMonitorController (owner Raid), never by a student's own stream.
+
+        } else {
+            log.warn("unhandled SessionEvent kind {} on the student stream for session {}",
+                    event.getClass().getSimpleName(), event.sessionId());
+        }
+    }
+
+    private record Tick(long remainingMs, Instant endsAt, Instant serverTime) { }
+
+    private record Warning(SessionEvent.Kind kind, int count, String message) { }
+
+    private record Closed(SessionEvent.CloseReason reason, Instant closedAt) { }
+
+    private record Unavailable(long retryAfterSec) { }
 }
