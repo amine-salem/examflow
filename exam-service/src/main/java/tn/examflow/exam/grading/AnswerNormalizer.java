@@ -13,10 +13,10 @@ import java.util.regex.Pattern;
 public final class AnswerNormalizer {
 
     /** Combining marks, i.e. what is left dangling after NFD splits "e" from its accent. */
-    private static final Pattern COMBINING_MARKS = Pattern.compile("\p{M}+");
+    private static final Pattern COMBINING_MARKS = Pattern.compile("\\p{M}+");
 
     /** Any run of whitespace, including tabs, newlines and non-breaking spaces. */
-    private static final Pattern WHITESPACE_RUN = Pattern.compile("\s+");
+    private static final Pattern WHITESPACE_RUN = Pattern.compile("\\s+");
 
     private AnswerNormalizer() {
     }
