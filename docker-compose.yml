@@ -1,6 +1,7 @@
 # ExamFlow - docker compose (owner: Talel, plan section 8).
 #
 #   cp .env.example .env        then:        docker compose up --build
+#   Demo with simulator:                     docker compose --profile demo run --rm exam-simulator --exam-id=<UUID> --students=3 --cheaters=1
 #
 # Databases are NOT published on the host (plan section 6.9: "closed"); only
 # services on the examflow-net network can reach them, by service name.
@@ -87,8 +88,102 @@ services:
       retries: 10
       start_period: 40s
 
-  # session-service, exam-service, api-gateway and the demo-only exam-simulator
-  # are added in the next commits.
+  session-service:
+    build:
+      context: .
+      dockerfile: session-service/Dockerfile
+    environment:
+      MONGODB_URI: mongodb://${MONGO_USER:?MONGO_USER is required}:${MONGO_PASSWORD:?MONGO_PASSWORD is required}@session-db:27017/session-db?authSource=admin
+      HEARTBEAT_TIMEOUT: ${HEARTBEAT_TIMEOUT:-PT15S}
+      TAB_SWITCH_WARN: ${TAB_SWITCH_WARN:-2}
+      TAB_SWITCH_ALERT: ${TAB_SWITCH_ALERT:-4}
+      PASTE_ALERT: ${PASTE_ALERT:-1}
+    ports:
+      - "9090:9090"          # gRPC (grpcurl)
+      - "8082:8082"          # Actuator
+    depends_on:
+      session-db:
+        condition: service_healthy
+    networks:
+      - examflow-net
+    healthcheck:
+      # Uses /actuator/health so readiness passes even before probes.enabled is added to session-service.
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8082/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  exam-service:
+    build:
+      context: .
+      dockerfile: exam-service/Dockerfile
+    environment:
+      EXAM_DB_HOST: exam-db
+      EXAM_DB_PORT: "5432"
+      EXAM_DB_NAME: ${EXAM_DB_NAME:?EXAM_DB_NAME is required}
+      EXAM_DB_USER: ${EXAM_DB_USER:?EXAM_DB_USER is required}
+      EXAM_DB_PASSWORD: ${EXAM_DB_PASSWORD:?EXAM_DB_PASSWORD is required}
+      REGISTRAR_SERVICE_HOST: registrar-service
+      REGISTRAR_SERVICE_PORT: "8083"
+      SESSION_SERVICE_HOST: session-service
+      SESSION_SERVICE_GRPC_PORT: "9090"
+      ELIGIBILITY_CACHE_TTL: ${ELIGIBILITY_CACHE_TTL:-PT24H}
+    ports:
+      - "8081:8081"          # Swagger UI at http://localhost:8081/api/v1/swagger-ui.html
+    depends_on:
+      exam-db:
+        condition: service_healthy
+      registrar-service:
+        condition: service_healthy
+      session-service:
+        condition: service_healthy
+    networks:
+      - examflow-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8081/api/v1/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: api-gateway/Dockerfile
+    environment:
+      EXAM_SERVICE_URI: http://exam-service:8081
+    ports:
+      - "8080:8080"          # Main entry point (web page + /api/v1/**)
+    depends_on:
+      exam-service:
+        condition: service_healthy
+    networks:
+      - examflow-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8080/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  # -------------------------------------------------------- demo simulator
+  exam-simulator:
+    profiles: ["demo"]
+    build:
+      context: .
+      dockerfile: exam-simulator/Dockerfile
+    environment:
+      GATEWAY_URL: http://api-gateway:8080
+      SESSION_SERVICE_HOST: session-service
+      SESSION_SERVICE_GRPC_PORT: "9090"
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+      session-service:
+        condition: service_healthy
+    networks:
+      - examflow-net
 
 networks:
   examflow-net:
@@ -98,4 +193,3 @@ volumes:
   exam-db-data:
   registrar-db-data:
   session-db-data:
-
