@@ -11,28 +11,96 @@ spring:
   cloud:
     gateway:
       routes:
-        # /api/v1/** goes to exam-service untouched. There is deliberately NO
-        # StripPrefix filter: contracts/openapi/exam-service-v1.yaml declares
-        # exam-service's own base path as /api/v1, so the prefix must survive
-        # the hop. Stripping it here would 404 every endpoint.
+        # Position in this list IS the routing order. None of these sets an
+        # explicit `order`, so they all sit at 0 and CachingRouteLocator's sort
+        # leaves them as written (it delegates to List.sort, which is stable).
+        # That makes the two live-stream routes' place above the catch-all
+        # load-bearing: /api/v1/** matches their paths too, and the first match
+        # wins. GatewayRouteConfigTest pins it, because nothing else would notice
+        # a swap - the gateway would go on serving every endpoint, and only
+        # streams longer than ten seconds would start dying.
+
+        # The live streams. Same upstream and same untouched path as the catch-all
+        # below; these two routes exist only to carry response-timeout: -1.
+        #
+        # -1 is read by NettyRoutingFilter.getResponseTimeout straight off the
+        # metadata map as raw MILLISECONDS - it never passes through Spring's
+        # Duration converter, so it has to stay a bare number. Write -1s and the
+        # parse throws, the filter swallows the exception and falls back to the
+        # 10s global: the one failure mode that looks exactly like success until a
+        # stream reaches ten seconds. Any negative value means no timeout at all
+        # (the filter returns null and does not consult the global), which is what
+        # an exam-length connection needs - exam-service sizes its own SseEmitter
+        # from endsAt + 60s, and that is the only clock allowed to end the stream.
+        #
+        # `*` rather than `{sid}`: both are PathPattern and both match exactly one
+        # segment, but the gateway has no business naming the id. Nothing here
+        # captures it, and an unused URI template variable is just something for a
+        # later filter to trip over.
+        - id: exam-service-session-events
+          uri: ${EXAM_SERVICE_URI:http://exam-service:8081}
+          predicates:
+            - Path=/api/v1/sessions/*/events
+          metadata:
+            response-timeout: -1
+
+        # /exams/*/events is Raid's ExamMonitorController [section 8] and is not
+        # written yet, so this route 404s today. It is declared anyway: the route
+        # is the gateway's half of the contract, and adding it only once the
+        # teacher page is live is how a ten-second cut-off gets found in a demo
+        # instead of here.
+        - id: exam-service-exam-events
+          uri: ${EXAM_SERVICE_URI:http://exam-service:8081}
+          predicates:
+            - Path=/api/v1/exams/*/events
+          metadata:
+            response-timeout: -1
+
+        # Everything else under /api/v1/** goes to exam-service untouched. There
+        # is deliberately NO StripPrefix filter on any of these three routes:
+        # contracts/openapi/exam-service-v1.yaml declares exam-service's own base
+        # path as /api/v1, so the prefix must survive the hop. Stripping it here
+        # would 404 every endpoint.
         - id: exam-service
           uri: ${EXAM_SERVICE_URI:http://exam-service:8081}
           predicates:
             - Path=/api/v1/**
 
       httpclient:
+        # Milliseconds as a bare number on purpose: connect-timeout binds to an
+        # Integer, not a Duration, so 2s would not parse here.
         connect-timeout: 2000
-        # Long enough for an SSE stream to stay open. The live endpoints
-        # (/sessions/{sid}/events, /exams/{id}/events) hold the connection for
-        # the whole exam, so a short response timeout would cut students off
-        # mid-exam. Section 6.5 has the page reconnect on its own, but a
-        # gateway-induced drop every 30 s would be a bug, not resilience.
-        response-timeout: 0s
+
+        # A request that has produced no response in ten seconds is dead, and a
+        # 504 beats holding the Netty connection open for it. Ten seconds clears
+        # every non-streaming path with room to spare - exam-service's slowest
+        # dependency is a 2s gRPC unary deadline.
+        #
+        # This replaces 0s, which was wrong in the worst available way.
+        # HttpClientProperties.responseTimeout is a Duration with no initialiser,
+        # and null - the property being ABSENT - is how "no timeout" is expressed.
+        # 0s binds to a non-null Duration.ZERO, and NettyRoutingFilter's only
+        # guard is a null check, so every proxied request got .timeout(ZERO) and
+        # raced a timer that had already fired. Nothing special-cases zero. The
+        # comment that used to sit here claimed 0s kept the SSE streams open; it
+        # did the exact opposite.
+        #
+        # Live streams opt out of this value per route, with response-timeout: -1
+        # above. Never by relaxing it here.
+        response-timeout: 10s
 
 management:
   endpoints:
     web:
       exposure:
+        # `gateway` in this list is ineffective on Spring Cloud Gateway 4.1.9:
+        # the endpoint does not show up in /actuator and /actuator/gateway/routes
+        # 404s, even with management.endpoint.gateway.enabled=true. Measured, not
+        # assumed. Left in place because it costs nothing and would start working
+        # on an upgrade - but do not reach for it to check route order. The
+        # declaration order is pinned by GatewayRouteConfigTest, and the
+        # behavioural proof is that a stream on /sessions/*/events outlives the
+        # 10s global while every other slow path is cut at exactly 10s.
         include: health,info,gateway
   endpoint:
     health:
