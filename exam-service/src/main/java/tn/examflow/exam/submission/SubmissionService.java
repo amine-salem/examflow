@@ -46,17 +46,17 @@ public class SubmissionService {
     private final AnswerRepository answers;
     private final QuestionRepository questions;
     private final GradeRepository grades;
-    private final GradingEngine gradingEngine;
+    private final SubmissionFinalizer finalizer;
     private final Clock clock;
 
     public SubmissionService(SubmissionRepository submissions, AnswerRepository answers,
                              QuestionRepository questions, GradeRepository grades,
-                             GradingEngine gradingEngine, Clock clock) {
+                             SubmissionFinalizer finalizer, Clock clock) {
         this.submissions = submissions;
         this.answers = answers;
         this.questions = questions;
         this.grades = grades;
-        this.gradingEngine = gradingEngine;
+        this.finalizer = finalizer;
         this.clock = clock;
     }
 
@@ -102,46 +102,14 @@ public class SubmissionService {
      * no 409 on this endpoint.
      */
     public SubmissionResultResponse submit(UUID sessionId, String studentId) {
-        Submission submission = requireOwnedSubmission(sessionId, studentId);
+        // Ownership first, so an impostor gets 403 instead of finalising someone else's exam.
+        // errors.md allows this endpoint only 403 and 404, which is why nothing below can 409.
+        requireOwnedSubmission(sessionId, studentId);
 
-        if (submission.getStatus().isFinished()) {
-            return storedResult(submission);
-        }
-
-        return finalise(submission, SubmissionStatus.SUBMITTED, Instant.now(clock));
-    }
-
-    /**
-     * Grade a submission and park the grade for publishing.
-     *
-     * <p>Shared by {@code submit} and, from PR 2, by the expiry job - which is why it takes the
-     * target status rather than assuming {@code SUBMITTED}. It is idempotent by the same check
-     * {@code submit} makes, so a double call cannot grade twice.
-     */
-    SubmissionResultResponse finalise(Submission submission, SubmissionStatus target, Instant at) {
-        UUID examId = submission.getExam().getId();
-
-        List<Question> examQuestions = questions.findByExamIdOrderByPositionAsc(examId);
-        List<Answer> sheet = answers.findByIdSubmissionId(submission.getId());
-
-        GradingResult result = gradingEngine.grade(
-                examQuestions.stream().map(SubmissionService::toGradable).collect(Collectors.toList()),
-                sheet.stream().map(SubmissionService::toSubmitted).collect(Collectors.toList()));
-
-        submission.finish(target, at);
-        submissions.save(submission);
-
-        Grade grade = new Grade(submission.getId(), examId, submission.getStudentId(),
-                submission.getExam().getCourseCode(),
-                result.score(), result.maxScore(), result.grade20());
-        // COMPUTED then immediately PUBLISH_PENDING, as section 7 item 8 describes: COMPUTED
-        // exists so a crash between grading and queueing is visible rather than silently
-        // unpublished.
-        grade.queueForPublishing(at);
-        grades.save(grade);
-
-        return new SubmissionResultResponse(submission.getId(), examId, target,
-                result.grade20(), at);
+        // Grading, the grade record and closing the session all live in the finalizer, so that
+        // handing in and running out of time cannot drift apart. It is idempotent, so a repeated
+        // submit returns the same result rather than grading twice.
+        return finalizer.finalise(sessionId, SubmissionStatus.SUBMITTED);
     }
 
     @Transactional(readOnly = true)
@@ -149,16 +117,6 @@ public class SubmissionService {
         return grades.findResultsByStudent(studentId).stream()
                 .map(ResultResponse::from)
                 .collect(Collectors.toList());
-    }
-
-    private SubmissionResultResponse storedResult(Submission submission) {
-        return grades.findById(submission.getId())
-                .map(grade -> new SubmissionResultResponse(submission.getId(),
-                        submission.getExam().getId(), submission.getStatus(),
-                        grade.getGrade20(), submission.getSubmittedAt()))
-                .orElseGet(() -> new SubmissionResultResponse(submission.getId(),
-                        submission.getExam().getId(), submission.getStatus(),
-                        null, submission.getSubmittedAt()));
     }
 
     private Submission requireOwnedSubmission(UUID sessionId, String studentId) {
@@ -197,23 +155,5 @@ public class SubmissionService {
             throw new InvalidAnswer("question " + question.getId()
                     + " is a multiple-choice question and takes choices, not text");
         }
-    }
-
-    /** Entity to grading record. Runs inside the transaction, where the collections are live. */
-    private static GradableQuestion toGradable(Question question) {
-        return new GradableQuestion(
-                question.getId(),
-                question.getType(),
-                question.getPoints(),
-                question.getChoices().stream()
-                        .filter(Choice::isCorrect)
-                        .map(Choice::getId)
-                        .collect(Collectors.toSet()),
-                new HashSet<>(question.getAcceptedAnswers()));
-    }
-
-    private static SubmittedAnswer toSubmitted(Answer answer) {
-        return new SubmittedAnswer(answer.getQuestionId(),
-                new HashSet<>(answer.getChoiceIds()), answer.getText());
     }
 }
