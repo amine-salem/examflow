@@ -9,13 +9,16 @@ import tn.examflow.session.v1.Alert;
 import tn.examflow.session.v1.PresenceChanged;
 import tn.examflow.session.v1.SessionEvent;
 import tn.examflow.session.v1.Warning;
+import tn.examflow.session.v1.sessions.SessionLookup;
 
 /**
  * Marks students DISCONNECTED when heartbeats stop, and notifies both streams.
  *
  * <p>{@code @Scheduled(fixedDelay = 1000)} — every second after the previous run
  * finishes (plan Day 2). Does nothing during the configured startup grace so a
- * restart does not raise false disconnected alerts (demo step 6).
+ * restart does not raise false disconnected alerts (demo step 6). Closed sessions
+ * are skipped via {@link SessionLookup} so ending an exam does not raise a
+ * DISCONNECTED warning/alert.
  */
 @Component
 public class PresenceSweeper {
@@ -23,16 +26,18 @@ public class PresenceSweeper {
     private final PresenceStore presenceStore;
     private final AlertStore alertStore;
     private final EventBroadcaster broadcaster;
+    private final SessionLookup sessionLookup;
     private final MonitoringProperties properties;
     private final Clock clock;
     private final Instant startedAt;
 
     public PresenceSweeper(PresenceStore presenceStore, AlertStore alertStore,
-                           EventBroadcaster broadcaster, MonitoringProperties properties,
-                           Clock clock) {
+                           EventBroadcaster broadcaster, SessionLookup sessionLookup,
+                           MonitoringProperties properties, Clock clock) {
         this.presenceStore = presenceStore;
         this.alertStore = alertStore;
         this.broadcaster = broadcaster;
+        this.sessionLookup = sessionLookup;
         this.properties = properties;
         this.clock = clock;
         this.startedAt = clock.instant();
@@ -47,6 +52,9 @@ public class PresenceSweeper {
 
         Instant cutoff = now.minus(properties.getHeartbeatTimeout());
         for (PresenceStore.Snapshot snap : presenceStore.findConnectedWithLastHeartbeatBefore(cutoff)) {
+            if (!sessionLookup.isOpen(snap.sessionId())) {
+                continue;
+            }
             presenceStore.markDisconnected(snap.sessionId());
             publishDisconnected(snap, now);
         }
