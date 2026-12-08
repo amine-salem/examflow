@@ -276,19 +276,51 @@ class SessionGrpcAdapterTest {
         }
     }
 
+    /**
+     * {@code sendActivity} used to throw {@code UnsupportedOperationException} on purpose,
+     * because {@code SendActivityEvents} lives on {@code MonitoringService} and this adapter
+     * only held a {@code SessionService} stub. It is implemented now, so what is worth testing
+     * is the mapping onto the proto message - the part that is pure and has no server in it.
+     * The call itself is proven end to end against the real stack.
+     */
     @Nested
-    @DisplayName("sendActivity")
+    @DisplayName("sendActivity mapping")
     class Activity {
 
         @Test
-        @DisplayName("refuses loudly instead of silently discarding events")
-        void refusesInsteadOfDiscarding() {
-            List<SessionPort.ActivityEvent> events = List.of(
-                    new SessionPort.ActivityEvent(SessionPort.ActivityType.PASTE, Instant.now()));
+        @DisplayName("every port activity type maps to its proto counterpart")
+        void everyTypeMaps() {
+            // Driven off values() so adding a type to the port enum fails here rather than
+            // silently sending ACTIVITY_TYPE_UNSPECIFIED for it.
+            for (SessionPort.ActivityType type : SessionPort.ActivityType.values()) {
+                tn.examflow.session.v1.ActivityType mapped =
+                        SessionGrpcAdapter.toProtoActivityType(type);
 
-            assertThatThrownBy(() -> adapter.sendActivity("sid-1", "S001", events))
-                    .isInstanceOf(UnsupportedOperationException.class)
-                    .hasMessageContaining("monitoring.proto");
+                assertThat(mapped)
+                        .as("%s must not fall through to UNSPECIFIED", type)
+                        .isNotEqualTo(tn.examflow.session.v1.ActivityType.ACTIVITY_TYPE_UNSPECIFIED);
+                assertThat(mapped.name()).isEqualTo("ACTIVITY_TYPE_" + type.name());
+            }
+        }
+
+        @Test
+        @DisplayName("the proto event carries the session, the student and a nanosecond instant")
+        void eventCarriesIdentityAndTime() {
+            Instant at = Instant.parse("2026-12-08T10:00:00.123456789Z");
+
+            tn.examflow.session.v1.ActivityEvent proto = SessionGrpcAdapter.toProtoActivity(
+                    "sid-1", "S001",
+                    new SessionPort.ActivityEvent(SessionPort.ActivityType.PASTE, at));
+
+            assertThat(proto.getSessionId()).isEqualTo("sid-1");
+            assertThat(proto.getStudentId())
+                    .as("session-service attributes the alert to this student")
+                    .isEqualTo("S001");
+            assertThat(proto.getType())
+                    .isEqualTo(tn.examflow.session.v1.ActivityType.ACTIVITY_TYPE_PASTE);
+            assertThat(SessionGrpcAdapter.toInstant(proto.getOccurredAt()))
+                    .as("truncating to whole seconds would reorder events inside one batch")
+                    .isEqualTo(at);
         }
     }
 }

@@ -1,5 +1,8 @@
 package tn.examflow.exam.live;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -29,6 +32,7 @@ import java.util.List;
  */
 @RestController
 @RequestMapping("/sessions")
+@Tag(name = "sessions")
 public class ActivityController {
 
     private final SessionPort sessionPort;
@@ -40,6 +44,18 @@ public class ActivityController {
     }
 
     @PostMapping("/{sid}/activity")
+    @Operation(summary = "Report a batch of activity events",
+            description = "Heartbeats, tab changes and copy/paste for one sitting, at most 50 "
+                    + "per call. Forwarded to session-service as the client-streaming "
+                    + "`MonitoringService.SendActivityEvents`, which is what raises `warning` "
+                    + "and `alert` on the live streams. Answers 204 only once session-service "
+                    + "has accepted the batch.")
+    @ApiResponse(responseCode = "204", description = "Accepted", content = {})
+    @ApiResponse(responseCode = "400", description = "VALIDATION_FAILED", content = {})
+    @ApiResponse(responseCode = "403", description = "NOT_SESSION_OWNER", content = {})
+    @ApiResponse(responseCode = "404", description = "SESSION_NOT_FOUND", content = {})
+    @ApiResponse(responseCode = "409", description = "SESSION_CLOSED", content = {})
+    @ApiResponse(responseCode = "503", description = "SESSION_SERVICE_UNAVAILABLE", content = {})
     public ResponseEntity<Void> reportActivity(@PathVariable String sid,
                                                @RequestHeader("X-Student-Id") String studentId,
                                                @Valid @RequestBody ActivityRequest request) {

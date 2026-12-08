@@ -22,7 +22,7 @@ import tn.examflow.exam.submission.GradeRepository;
  * own short transactions with {@code @Version} optimistic locking.
  */
 @Component
-@Profile("!fake")
+@Profile("!fake-registrar")
 public class GradePublicationJob {
 
     private static final Logger log = LoggerFactory.getLogger(GradePublicationJob.class);
@@ -40,7 +40,10 @@ public class GradePublicationJob {
         this.clock = clock;
     }
 
-    @Scheduled(fixedDelay = 5000)
+    // fixedDelayString, not fixedDelay: a literal cannot be slowed down or parked, and the
+    // REST integration test has to park the scheduled jobs or they mutate rows mid-test.
+    // Mirrors SubmissionExpiryJob's examflow.expiry.fixed-delay-ms.
+    @Scheduled(fixedDelayString = "${examflow.publication.fixed-delay-ms:5000}")
     public void publishPendingGrades() {
         Instant now = clock.instant();
         List<Grade> due = gradeRepository.findPublishable(now);

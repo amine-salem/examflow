@@ -4,6 +4,7 @@ import com.google.protobuf.Timestamp;
 import io.grpc.StatusRuntimeException;
 import io.grpc.stub.ClientCallStreamObserver;
 import io.grpc.stub.ClientResponseObserver;
+import io.grpc.stub.StreamObserver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
@@ -23,11 +24,14 @@ import tn.examflow.session.v1.CloseSessionRequest;
 import tn.examflow.session.v1.CloseSessionResponse;
 import tn.examflow.session.v1.GetSessionStateRequest;
 import tn.examflow.session.v1.OpenSessionRequest;
+import tn.examflow.session.v1.ActivitySummary;
+import tn.examflow.session.v1.MonitoringServiceGrpc;
 import tn.examflow.session.v1.SessionServiceGrpc;
 import tn.examflow.session.v1.WatchRequest;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -59,6 +63,14 @@ public class SessionGrpcAdapter implements SessionPort {
     /** Section 6.3: a 2-second deadline on unary calls, never on streams. */
     private static final long UNARY_DEADLINE_SECONDS = 2;
 
+    /**
+     * SendActivityEvents is a client stream, but it terminates - so unlike the watch streams it
+     * does get a deadline. Three seconds rather than two: a batch carries up to 50 events and
+     * session-service writes each one before answering, and this runs on the request thread of a
+     * POST the browser repeats every five seconds.
+     */
+    private static final long ACTIVITY_DEADLINE_SECONDS = 3;
+
     // net.devh injects @GrpcClient into fields and setters, not constructor parameters,
     // so field injection here is the library's shape rather than a choice.
     @GrpcClient("session-service")
@@ -66,6 +78,11 @@ public class SessionGrpcAdapter implements SessionPort {
 
     @GrpcClient("session-service")
     private SessionServiceGrpc.SessionServiceStub asyncStub;
+
+    // MonitoringService is a *second* service on the same channel, so it needs its own stub.
+    // Only the async stub exists for a client-streaming RPC: there is no blocking form.
+    @GrpcClient("session-service")
+    private MonitoringServiceGrpc.MonitoringServiceStub monitoringStub;
 
     // ------------------------------------------------------------------ unary calls
 
@@ -115,18 +132,120 @@ public class SessionGrpcAdapter implements SessionPort {
         }
     }
 
+    /**
+     * Client-streaming call to {@code MonitoringService.SendActivityEvents}.
+     *
+     * <p>This used to throw {@code UnsupportedOperationException} on purpose, because
+     * {@code SendActivityEvents} lives on {@code MonitoringService} in {@code monitoring.proto}
+     * and the {@code SessionService} stub cannot carry these events at all. Both halves exist
+     * now - {@code MonitoringServiceImpl} in session-service, and {@code ActivityController}
+     * in front of this method - so the throw is replaced by the real call.
+     *
+     * <p>Synchronous by choice. A client stream is asynchronous by nature, but the contract
+     * promises {@code 204} only once session-service has accepted the batch, and
+     * {@code 503 SESSION_SERVICE_UNAVAILABLE} when it has not. Returning before the server
+     * answered would make every failure invisible and answer {@code 204} regardless - the same
+     * trap the old {@code UnsupportedOperationException} was guarding against.
+     */
     @Override
     public void sendActivity(String sessionId, String studentId, List<ActivityEvent> events) {
-        // Deliberately unimplemented, and deliberately loud about it. Section 6.3 puts
-        // SendActivityEvents on MonitoringService in monitoring.proto (Raid), not on
-        // SessionService, so the session stub cannot carry these events at all. Returning
-        // normally here would silently discard every tab switch, paste and heartbeat while
-        // the endpoint answered 204 - the anti-cheat feature would demo as working and
-        // record nothing.
-        throw new UnsupportedOperationException(
-                "sendActivity belongs to MonitoringService in monitoring.proto (owner: Raid); "
-                        + "SessionGrpcAdapter only speaks SessionService. "
-                        + events.size() + " event(s) for session " + sessionId + " were not sent.");
+        if (events.isEmpty()) {
+            return;
+        }
+
+        CountDownLatch finished = new CountDownLatch(1);
+        AtomicReference<ActivitySummary> summary = new AtomicReference<>();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+
+        StreamObserver<tn.examflow.session.v1.ActivityEvent> requests =
+                monitoringStub.withDeadlineAfter(ACTIVITY_DEADLINE_SECONDS, TimeUnit.SECONDS)
+                        .sendActivityEvents(new StreamObserver<>() {
+                            @Override
+                            public void onNext(ActivitySummary value) {
+                                summary.set(value);
+                            }
+
+                            @Override
+                            public void onError(Throwable t) {
+                                failure.set(t);
+                                finished.countDown();
+                            }
+
+                            @Override
+                            public void onCompleted() {
+                                finished.countDown();
+                            }
+                        });
+
+        try {
+            for (ActivityEvent event : events) {
+                requests.onNext(toProtoActivity(sessionId, studentId, event));
+            }
+            requests.onCompleted();
+        } catch (RuntimeException e) {
+            // Half-close failed, usually because the server already broke the stream. Cancel so
+            // the channel does not leak, then let the error surface from the response side.
+            requests.onError(e);
+            if (e instanceof StatusRuntimeException grpc) {
+                throw translate(grpc, sessionId, studentId);
+            }
+            throw new DependencyUnavailable(
+                    ErrorCode.SESSION_SERVICE_UNAVAILABLE, "activity stream failed", e);
+        }
+
+        try {
+            if (!finished.await(ACTIVITY_DEADLINE_SECONDS + 1, TimeUnit.SECONDS)) {
+                throw new DependencyUnavailable(ErrorCode.SESSION_SERVICE_UNAVAILABLE,
+                        "session-service did not acknowledge the activity batch", null);
+            }
+        } catch (InterruptedException e) {
+            // Never swallow an interrupt: restore the flag so the container can still shut down.
+            Thread.currentThread().interrupt();
+            throw new DependencyUnavailable(ErrorCode.SESSION_SERVICE_UNAVAILABLE,
+                    "interrupted while sending activity", e);
+        }
+
+        Throwable error = failure.get();
+        if (error instanceof StatusRuntimeException grpc) {
+            // Reuses the same mapping as every other call, so a closed session surfaces as 409
+            // SESSION_CLOSED and a wrong student as 403 NOT_SESSION_OWNER rather than a 503.
+            throw translate(grpc, sessionId, studentId);
+        }
+        if (error != null) {
+            throw new DependencyUnavailable(
+                    ErrorCode.SESSION_SERVICE_UNAVAILABLE, "activity stream failed", error);
+        }
+
+        ActivitySummary received = summary.get();
+        if (received != null && log.isDebugEnabled()) {
+            log.debug("session {} activity: {} received, {} warnings, {} alerts",
+                    sessionId, received.getEventsReceived(),
+                    received.getWarningsRaised(), received.getAlertsRaised());
+        }
+    }
+
+    // Package-private so SessionGrpcAdapterTest can check the mapping with no gRPC server.
+    static tn.examflow.session.v1.ActivityEvent toProtoActivity(
+            String sessionId, String studentId, ActivityEvent event) {
+        return tn.examflow.session.v1.ActivityEvent.newBuilder()
+                .setSessionId(sessionId)
+                .setStudentId(studentId)
+                .setType(toProtoActivityType(event.type()))
+                .setOccurredAt(toTimestamp(event.occurredAt()))
+                .build();
+    }
+
+    // The port enum and the proto enum correspond one to one; the switch is exhaustive over the
+    // port enum on purpose, so adding a type to SessionPort.ActivityType fails the compile here
+    // rather than silently sending ACTIVITY_TYPE_UNSPECIFIED.
+    static tn.examflow.session.v1.ActivityType toProtoActivityType(ActivityType type) {
+        return switch (type) {
+            case HEARTBEAT -> tn.examflow.session.v1.ActivityType.ACTIVITY_TYPE_HEARTBEAT;
+            case TAB_HIDDEN -> tn.examflow.session.v1.ActivityType.ACTIVITY_TYPE_TAB_HIDDEN;
+            case TAB_VISIBLE -> tn.examflow.session.v1.ActivityType.ACTIVITY_TYPE_TAB_VISIBLE;
+            case COPY -> tn.examflow.session.v1.ActivityType.ACTIVITY_TYPE_COPY;
+            case PASTE -> tn.examflow.session.v1.ActivityType.ACTIVITY_TYPE_PASTE;
+        };
     }
 
     // ----------------------------------------------------------------- server streams

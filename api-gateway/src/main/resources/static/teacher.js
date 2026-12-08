@@ -168,9 +168,17 @@ async function watch() {
   pill('#watchPill', 'wait', 'feed: checking');
   const url = api.examStreamUrl(examId);
 
+  // The probe asks only for the status line, but the endpoint is an open-ended SSE stream:
+  // now that it answers 200 (it used to 404), an un-aborted probe would hold a second live
+  // stream open for as long as the browser kept the response body around - one extra gRPC
+  // watch and one extra keep-alive thread in exam-service per click of Watch.
+  const probeAbort = new AbortController();
   let probe;
   try {
-    probe = await fetch(url, { headers: { Accept: 'text/event-stream' } });
+    probe = await fetch(url, {
+      headers: { Accept: 'text/event-stream' },
+      signal: probeAbort.signal
+    });
   } catch (e) {
     $('#watchBtn').disabled = false;
     pill('#watchPill', 'down', 'feed: unreachable');
@@ -180,8 +188,11 @@ async function watch() {
 
   let problem = null;
   if ((probe.headers.get('Content-Type') || '').includes('problem+json')) {
+    // An error body is short and already complete, so it can be read before aborting.
     problem = await probe.json().catch(() => null);
   }
+  // Status (and error body) in hand - drop the connection before opening the real EventSource.
+  probeAbort.abort();
   $('#watchBtn').disabled = false;
 
   if (probe.status === 404 && !(problem && problem.code)) {

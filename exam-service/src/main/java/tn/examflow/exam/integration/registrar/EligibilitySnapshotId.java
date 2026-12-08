@@ -9,7 +9,9 @@ public class EligibilitySnapshotId implements Serializable {
     private String studentId;
     private String courseCode;
 
-    protected EligibilitySnapshotId() {
+    // JPA specifies a public no-arg constructor for an @IdClass. Hibernate happens to
+    // work with a protected one by setting it accessible, but that is luck, not contract.
+    public EligibilitySnapshotId() {
     }
 
     public EligibilitySnapshotId(String studentId, String courseCode) {

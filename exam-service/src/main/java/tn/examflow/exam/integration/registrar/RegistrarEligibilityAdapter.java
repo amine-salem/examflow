@@ -23,7 +23,7 @@ import tn.examflow.exam.port.ErrorCode;
  * decision 10).
  */
 @Component
-@Profile("!fake")
+@Profile("!fake-registrar")
 public class RegistrarEligibilityAdapter implements EligibilityPort {
 
     private static final Logger log = LoggerFactory.getLogger(RegistrarEligibilityAdapter.class);
@@ -98,6 +98,12 @@ public class RegistrarEligibilityAdapter implements EligibilityPort {
         if (faultCode == FaultCodeType.FEES_UNPAID) {
             return ErrorCode.FEES_UNPAID;
         }
-        throw new IllegalStateException("Unexpected fault code for CheckEligibility: " + faultCode);
+        // EXAM_PERIOD_CLOSED and GRADE_ALREADY_PUBLISHED belong to PublishGrade and cannot
+        // reach CheckEligibility - but an IllegalStateException here would surface as a 500
+        // with no `code` property, and contracts/errors.md makes `code` mandatory on every
+        // error body. 503 REGISTRAR_UNAVAILABLE is the honest answer: the registrar said
+        // something this client cannot act on.
+        throw new DependencyUnavailable(ErrorCode.REGISTRAR_UNAVAILABLE,
+                "unexpected fault code for CheckEligibility: " + faultCode, null);
     }
 }

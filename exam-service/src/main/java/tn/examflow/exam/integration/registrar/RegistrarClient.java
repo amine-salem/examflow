@@ -60,6 +60,15 @@ public class RegistrarClient {
             if (response == null || response.getCheckedAt() == null) {
                 throw new IllegalStateException("Empty CheckEligibilityResponse from registrar");
             }
+            // A refusal normally arrives as a SOAP fault, caught below. But the schema also
+            // allows eligible=false with no fault, and reading only checkedAt would have
+            // treated that as "allowed" - failing open on an authorisation decision. The
+            // registrar cannot say which rule was broken here, so this is reported as
+            // unavailable rather than being guessed at as FEES_UNPAID.
+            if (!response.isEligible()) {
+                throw new RegistrarUnavailableException(
+                        "registrar answered eligible=false with no RegistrarFault detail", null);
+            }
             return toInstant(response.getCheckedAt());
         } catch (SoapFaultClientException ex) {
             throw translateSoapFault(ex);

@@ -363,12 +363,21 @@ class RestApiIntegrationTest {
     @DisplayName("paths no controller claims")
     class UnmappedPaths {
 
+        /**
+         * The regression test for the {@code ErrorResponse} branch in
+         * {@code ApiExceptionHandler}. Every unmapped URL used to fall into the catch-all and
+         * answer 500 with a stack trace in the log. Both pages depend on the distinction this
+         * asserts: a 404 <i>with</i> a code means "no such thing", a 404 <i>without</i> one
+         * means "no endpoint is mapped here".
+         *
+         * <p>It deliberately uses a path no controller will ever claim. The two endpoints that
+         * used to be tested here - the teacher stream and the activity batch - are deployed as
+         * of PRs #27, so they are now covered by {@code LiveEndpoints} below.
+         */
         @Test
-        @DisplayName("404 without a code, not 500, for the unwritten teacher stream")
-        void teacherStreamIsNotDeployed() throws Exception {
-            MvcResult result = mvc.perform(get("/exams/" + UUID.randomUUID() + "/events")
-                            .accept(MediaType.TEXT_EVENT_STREAM))
-                    .andReturn();
+        @DisplayName("404 without a code, not 500, for a path no controller claims")
+        void genuinelyUnmappedPathIs404WithoutACode() throws Exception {
+            MvcResult result = mvc.perform(get("/no-such-endpoint")).andReturn();
 
             assertThat(result.getResponse().getStatus())
                     .as("500 here tells the page the service is broken, not that the "
@@ -377,21 +386,7 @@ class RestApiIntegrationTest {
             assertThat(result.getResponse().getContentType())
                     .startsWith(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
             assertThat(json.readTree(result.getResponse().getContentAsString()).has("code"))
-                    .as("an unmapped 404 must not borrow EXAM_NOT_FOUND: no endpoint, no code")
-                    .isFalse();
-        }
-
-        @Test
-        @DisplayName("404 without a code for the unwritten activity endpoint")
-        void activityIsNotDeployed() throws Exception {
-            MvcResult result = mvc.perform(post("/sessions/" + UUID.randomUUID() + "/activity")
-                            .header("X-Student-Id", "S001")
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"events\":[]}"))
-                    .andReturn();
-
-            assertThat(result.getResponse().getStatus()).isEqualTo(404);
-            assertThat(json.readTree(result.getResponse().getContentAsString()).has("code"))
+                    .as("an unmapped 404 must not borrow a domain code: no endpoint, no code")
                     .isFalse();
         }
 
@@ -502,6 +497,88 @@ class RestApiIntegrationTest {
     }
 
     /** The {@code code} property every error in {@code contracts/errors.md} carries. */
+    /**
+     * The two endpoints Raid added in PR #27, and the corrections they needed.
+     *
+     * <p>Both were asserted as "not deployed" until today. The teacher-stream case below is the
+     * one worth keeping: as merged, the controller opened the stream without checking the exam
+     * existed, so a mistyped id produced a silent, permanently empty 200 - and
+     * {@code contracts/errors.md} requires {@code EXAM_NOT_FOUND} there. The happy path of both
+     * streams is proven in the browser against the real stack, not here: MockMvc would have to
+     * hold a two-hour emitter open to see it.
+     */
+    @Nested
+    @DisplayName("live endpoints (PR #27)")
+    class LiveEndpoints {
+
+        @Test
+        @DisplayName("404 EXAM_NOT_FOUND, with a code, for a teacher stream on an unknown exam")
+        void teacherStreamRejectsAnUnknownExam() throws Exception {
+            MvcResult result = mvc.perform(get("/exams/" + UUID.randomUUID() + "/events")
+                            .accept(MediaType.TEXT_EVENT_STREAM))
+                    .andReturn();
+
+            assertThat(result.getResponse().getStatus())
+                    .as("a silent empty 200 stream is the worst failure to hit during a demo")
+                    .isEqualTo(404);
+            assertThat(result.getResponse().getContentType())
+                    .startsWith(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+            assertThat(codeOf(result))
+                    .as("the page tells a real unknown exam from an unmapped path by this code")
+                    .isEqualTo("EXAM_NOT_FOUND");
+        }
+
+        @Test
+        @DisplayName("204 for a batch of activity events on one's own sitting")
+        void activityAcceptsABatch() throws Exception {
+            Sitting s = startSitting();
+
+            MvcResult result = mvc.perform(post("/sessions/" + s.sid + "/activity")
+                            .header("X-Student-Id", "S001")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"events\":[{\"type\":\"TAB_HIDDEN\","
+                                    + "\"at\":\"2026-12-08T10:00:00Z\"},"
+                                    + "{\"type\":\"PASTE\","
+                                    + "\"at\":\"2026-12-08T10:00:01Z\"}]}"))
+                    .andReturn();
+
+            assertThat(result.getResponse().getStatus()).isEqualTo(204);
+        }
+
+        @Test
+        @DisplayName("400 VALIDATION_FAILED for an empty batch")
+        void activityRejectsAnEmptyBatch() throws Exception {
+            Sitting s = startSitting();
+
+            MvcResult result = mvc.perform(post("/sessions/" + s.sid + "/activity")
+                            .header("X-Student-Id", "S001")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"events\":[]}"))
+                    .andReturn();
+
+            assertThat(result.getResponse().getStatus()).isEqualTo(400);
+            assertThat(codeOf(result)).isEqualTo("VALIDATION_FAILED");
+        }
+
+        @Test
+        @DisplayName("403 NOT_SESSION_OWNER when another student reports activity")
+        void activityRejectsAnotherStudent() throws Exception {
+            Sitting s = startSitting();
+
+            MvcResult result = mvc.perform(post("/sessions/" + s.sid + "/activity")
+                            .header("X-Student-Id", "S009")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"events\":[{\"type\":\"HEARTBEAT\","
+                                    + "\"at\":\"2026-12-08T10:00:00Z\"}]}"))
+                    .andReturn();
+
+            assertThat(result.getResponse().getStatus())
+                    .as("ownership is checked locally, before anything is forwarded")
+                    .isEqualTo(403);
+            assertThat(codeOf(result)).isEqualTo("NOT_SESSION_OWNER");
+        }
+    }
+
     private String codeOf(MvcResult result) throws Exception {
         JsonNode body = json.readTree(result.getResponse().getContentAsString());
         assertThat(body.hasNonNull("code"))
