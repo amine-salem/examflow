@@ -87,8 +87,21 @@ services:
       retries: 10
       start_period: 40s
 
-  # session-service, exam-service, api-gateway and the demo-only exam-simulator
-  # are added in the next commits.
+  # session-service, exam-service and api-gateway are added in the next commits.
+
+  # Demo-only fake students (owner: Raid). Not started by plain `compose up`.
+  #   docker compose --profile demo run --rm exam-simulator --exam-id=... --students=3 --cheaters=1
+  exam-simulator:
+    profiles: ["demo"]
+    build:
+      context: .
+      dockerfile: exam-simulator/Dockerfile
+    environment:
+      GATEWAY_BASE_URL: http://api-gateway:8080/api/v1
+      SESSION_SERVICE_HOST: session-service
+      SESSION_SERVICE_GRPC_PORT: "9090"
+    networks:
+      - examflow-net
 
 networks:
   examflow-net:
