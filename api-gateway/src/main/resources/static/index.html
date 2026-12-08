@@ -35,11 +35,11 @@
         <label for="studentId">Student id</label>
         <input type="text" id="studentId" maxlength="64" placeholder="S001" autocomplete="off">
       </div>
-      <div style="flex: 2 1 22rem">
+      <div class="field-grow">
         <label for="examId">Exam id</label>
         <input type="text" id="examId" placeholder="paste the exam id" autocomplete="off">
       </div>
-      <div style="flex: 0 0 auto; align-self: flex-end">
+      <div class="field-actions">
         <button id="startBtn">Start</button>
       </div>
     </div>
@@ -53,7 +53,7 @@
 
   <div id="room" class="hidden">
     <div class="room">
-      <div>
+      <div class="chrono-block">
         <div class="chrono" id="chrono">--:--</div>
         <div class="meta" id="chronoMeta">waiting for the first tick</div>
       </div>
@@ -62,11 +62,11 @@
         <div class="meta">session <span class="mono" id="sidOut">-</span></div>
         <div class="meta">ends <span id="endsAtOut">-</span></div>
       </div>
-      <div>
+      <div class="room-status">
         <span class="pill" id="streamPill">stream: idle</span>
         <span class="pill" id="activityPill">activity: idle</span>
       </div>
-      <div>
+      <div class="field-actions">
         <button id="submitBtn">Hand in</button>
       </div>
     </div>
@@ -92,7 +92,7 @@
   <section class="panel">
     <h2>My results</h2>
     <div class="row tight">
-      <div style="flex: 0 0 auto; align-self: flex-end">
+      <div class="field-actions">
         <button class="secondary" id="resultsBtn">Refresh my results</button>
       </div>
     </div>

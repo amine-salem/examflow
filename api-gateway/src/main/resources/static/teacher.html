@@ -30,7 +30,7 @@
   <section class="panel">
     <h2>Create an exam</h2>
     <div class="row">
-      <div style="flex: 2 1 18rem">
+      <div class="field-wide">
         <label for="title">Title</label>
         <input type="text" id="title" maxlength="200" value="SOA mid-term">
       </div>
@@ -56,7 +56,7 @@
         <label for="questionCount">Questions to add</label>
         <input type="number" id="questionCount" min="0" max="10" value="10">
       </div>
-      <div style="flex: 0 0 auto; align-self: flex-end">
+      <div class="field-actions">
         <button id="createBtn">Create</button>
       </div>
     </div>
@@ -76,14 +76,14 @@
   <section class="panel">
     <h2>Live monitoring</h2>
     <div class="row tight">
-      <div style="flex: 2 1 22rem">
+      <div class="field-grow">
         <label for="watchExamId">Exam id</label>
         <input type="text" id="watchExamId" placeholder="paste the exam id" autocomplete="off">
       </div>
-      <div style="flex: 0 0 auto; align-self: flex-end">
+      <div class="field-actions">
         <button class="secondary" id="watchBtn">Watch</button>
       </div>
-      <div style="flex: 0 0 auto; align-self: flex-end">
+      <div class="field-actions">
         <span class="pill" id="watchPill">feed: idle</span>
       </div>
     </div>
@@ -98,7 +98,7 @@
         <label for="lookupStudent">Student id</label>
         <input type="text" id="lookupStudent" maxlength="64" value="S001" autocomplete="off">
       </div>
-      <div style="flex: 0 0 auto; align-self: flex-end">
+      <div class="field-actions">
         <button class="secondary" id="lookupBtn">Look up</button>
       </div>
     </div>
