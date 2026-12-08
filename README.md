@@ -1,12 +1,13 @@
 # ExamFlow
 
-Online exam system built as four Spring Boot microservices that deliberately speak **three
-different protocols** — REST, SOAP and gRPC — behind a single HTTP gateway. A university SOA
-assignment; the full specification is `docs/ExamFlow_Team_Work_Plan_v1.1.pdf`.
+Online exam system built as Spring Boot microservices that deliberately speak **three different
+protocols** — REST, SOAP and gRPC — behind a single HTTP gateway. A university SOA assignment;
+the full specification is `docs/ExamFlow_Team_Work_Plan_v1.1.pdf`.
 
 A student opens one page, is checked for eligibility over SOAP, sits an exam whose clock is kept
-by a gRPC service, answers questions over REST, and is graded the moment the clock runs out —
-whether or not the browser is still open.
+by a gRPC service, answers questions over REST, is watched for tab-switching and pasting over a
+second gRPC service, and is graded the moment the clock runs out — whether or not the browser is
+still open. The grade is then published back to the registrar over SOAP.
 
 ## The services
 
@@ -16,14 +17,17 @@ whether or not the browser is still open.
 | `exam-service` | 8081 | REST (context path `/api/v1`) | PostgreSQL | Amine |
 | `session-service` | 9090 gRPC, 8082 actuator | gRPC | MongoDB | Abedorahmen |
 | `registrar-service` | 8083 | SOAP | PostgreSQL | Talel |
-| `exam-simulator` | — | demo client (not implemented) | — | Raid |
+| `exam-simulator` | — | demo client, REST + gRPC | — | Raid |
+
+`exam-simulator` only runs when you ask for it — see [Fake students](#fake-students-for-the-demo).
 
 ### How one request flows
 
 ```
-browser ──HTTP──> api-gateway ──HTTP──> exam-service ──SOAP──> registrar-service  (eligibility)
-                                             │
-                                             └──gRPC──> session-service           (the clock)
+browser ──HTTP──> api-gateway ──HTTP──> exam-service ──SOAP──> registrar-service  (eligibility,
+                                             │                                      publish grade)
+                                             └──gRPC──> session-service           (the clock,
+                                                                                   anti-cheat)
 ```
 
 `exam-service` owns the exam, the questions and the grade. It owns no clock: `session-service`
@@ -38,6 +42,9 @@ locally** — if ticks stop, the displayed number freezes, which is the honest s
 - Maven 3.9+
 
 Nothing else: there is no aggregator pom, no npm, no build step for the web page.
+
+There is **no CI** in this repository. Every check below was run by hand; see
+`docs/PR-REVIEW-CORRECTIONS.md` for what was verified and how.
 
 ## Quick start
 
@@ -62,6 +69,11 @@ slow or down, `exam-service` still starts and answers `503 SESSION_SERVICE_UNAVA
 `Retry-After` header, which is the documented behaviour — far better than refusing to boot.
 
 Then open **http://localhost:8080/**.
+
+> **If the build fails with `Premature end of Content-Length delimited message body`**, that is
+> Maven losing its connection part-way through a download, not a problem with the code. Just run
+> the same command again: every image build mounts a shared Maven cache, so a retry resumes from
+> what already downloaded instead of starting over.
 
 ### If port 8080 is already taken
 
@@ -95,6 +107,60 @@ With the defaults (substitute your own `GATEWAY_PORT` / `EXAM_SERVICE_PORT`):
 The student page needs an exam id, and the frozen contract has no "list exams" operation on
 purpose. Create an exam on the **teacher page** — it prints the id and a ready-made student
 link.
+
+## The demo, end to end
+
+Everything below is clicking, no shell. About five minutes.
+
+1. **Open the teacher page**, http://localhost:8080/teacher.html. Leave the defaults (`SOA101`
+   matters — see [Known gaps](#known-gaps)), set *Opens in* to `15` seconds and *Duration* to
+   `5` minutes, and press **Create**. It prints the exam id and three student links.
+
+2. **Start watching.** The id is already in the *Live monitoring* box; press **Watch**. The pill
+   turns `feed: live`. Mistype a character in the id first if you want to see the page tell a
+   real unknown exam (`404 EXAM_NOT_FOUND`) from an endpoint that is not deployed.
+
+3. **Try the two refusals.** Open the **S002** link and press Start: `403 FEES_UNPAID`. Then
+   **S003**: `403 STUDENT_NOT_ENROLLED`. Neither is faked — both answers come from
+   `registrar-service` over SOAP, out of its own seeded database.
+
+4. **Sit the exam as S001.** The chronometer starts moving: that is one `tick` per second,
+   arriving over gRPC from `session-service` and re-published as SSE. The pills read
+   `stream: live` and `activity: reporting`. Answer a few questions — each shows its own *saved*
+   timestamp.
+
+5. **Cheat.** Switch to another tab and back twice: a warning banner appears. Twice more, or
+   paste anything into a text answer, and an **alert row appears on the teacher page** — the
+   browser posts activity to `exam-service`, which forwards it over gRPC to `session-service`,
+   which decides and broadcasts back out.
+
+6. **Open the same S001 link in a second tab.** Both tabs show the same second. Close one; the
+   other keeps ticking.
+
+7. **Pull the plug.**
+
+   ```powershell
+   docker compose stop session-service
+   ```
+
+   The chronometer **freezes** — it never counts down locally, because a frozen number is the
+   honest signal — and the page says it is reconnecting. Start it again and ticks resume on
+   their own within about twenty seconds.
+
+8. **Hand in**, and the grade appears immediately. Within another five seconds it is published
+   to the registrar over SOAP; confirm it landed in the registrar's own database:
+
+   ```powershell
+   docker compose exec registrar-db psql -U registrar -d registrar -c "SELECT * FROM published_grade;"
+   ```
+
+9. **Let one expire instead.** Start a new exam with a 1-minute duration, close the browser
+   entirely, and come back after a minute: the submission is `EXPIRED` and already graded.
+   Nothing was listening — `SubmissionExpiryJob` sweeps server-side.
+
+10. **Let the fake students loose.** With the teacher page watching, run the simulator from
+    [Fake students](#fake-students-for-the-demo). Alerts from the cheater start arriving within
+    seconds.
 
 ## The same thing from a shell
 
@@ -200,9 +266,24 @@ There is no aggregator pom. Each service builds on its own:
 mvn -f exam-service/pom.xml verify
 ```
 
-That runs 183 tests. The last 14 are a full REST integration test that starts a **real
+That runs 203 tests. Eighteen of them are a full REST integration test that starts a **real
 PostgreSQL via Testcontainers**, so Docker must be running — `mvn verify` is the only command
 here that needs it.
+
+All five projects, and what each run should report:
+
+| Command | Tests |
+|---|---|
+| `mvn -f exam-service/pom.xml verify` | 203 |
+| `mvn -f session-service/pom.xml verify` | 19 |
+| `mvn -f registrar-service/pom.xml verify` | 16 |
+| `mvn -f api-gateway/pom.xml verify` | 3 |
+| `mvn -f exam-simulator/pom.xml verify` | 2 |
+
+> **`session-service` tests fail while the stack is running.** `SessionIntegrationTest` starts a
+> real gRPC server on the fixed port **9090**, which the `session-service` container already
+> holds, so you get two context-load failures that look nothing like a port clash. Run
+> `docker compose down` first, or stop that one container.
 
 > **If Testcontainers reports "Could not find a valid Docker environment"** while Docker is
 > plainly running: the message is misleading. Spring Boot 3.3 manages Testcontainers 1.19, whose
@@ -211,8 +292,7 @@ here that needs it.
 > already committed (`exam-service/pom.xml` pins `api.version` for Surefire); this note is here
 > for whoever meets the same error in another service.
 
-The other three build the same way, substituting `api-gateway`, `session-service` or
-`registrar-service`. Code is generated from `contracts/` at build time — protobuf stubs for
+Code is generated from `contracts/` at build time — protobuf stubs for
 gRPC, JAXB classes for SOAP — and generated sources are never committed.
 
 ## Spring profiles
@@ -221,26 +301,59 @@ gRPC, JAXB classes for SOAP — and generated sources are never committed.
 
 | Profile | Eligibility (SOAP) | Session (gRPC) | Use for |
 |---|---|---|---|
-| *(none)* | real | real | complete system — needs the registrar SOAP adapter, **not written yet** |
-| `fake-registrar` | fake | **real** | **what Docker Compose runs.** Real ticks, faked eligibility |
-| `fake-session` | real | fake | the registrar adapter, when it exists |
+| *(none)* | real | real | **what Docker Compose runs.** The complete system |
+| `fake-registrar` | fake | **real** | fallback if the SOAP leg misbehaves; keeps real ticks |
+| `fake-session` | real | fake | working on the registrar adapter without session-service |
 | `fake` | fake | fake | unit and integration tests, no network at all |
 
-`fake` is a profile *group* that activates both, so it keeps its original meaning. A moving
-chronometer is the proof the real gRPC path is in use: the fake session port never ticks.
+`fake` is a profile *group* that activates both members, so it keeps its original meaning. Note
+that a group expands **downward only**: activating `fake-registrar` does *not* activate `fake`.
+
+Compose sets no profile at all, so every leg is real. To fall back, put
+
+```
+SPRING_PROFILES_ACTIVE=fake-registrar
+```
+
+in `.env` and restart. Do **not** use plain `fake` there: it also replaces the gRPC adapter with
+an inert stand-in, so the page would never receive a tick.
+
+Two things prove the real paths are in use rather than the fakes:
+
+- **A moving chronometer** — the fake session port never ticks.
+- **Rows in `eligibility_snapshot`** — only the real SOAP adapter writes that table:
+
+  ```powershell
+  docker compose exec exam-db psql -U examflow -d examflow -c "SELECT * FROM eligibility_snapshot;"
+  ```
+
+## Fake students, for the demo
+
+`exam-simulator` drives fake students through the whole flow, one of them a deliberate cheater
+who pastes and switches tabs. It sits behind the `demo` profile, so a plain `docker compose up`
+never starts it:
+
+```powershell
+docker compose --profile demo run --rm exam-simulator --exam-id=<id> --students=3 --cheaters=1
+```
+
+Students are `S101`, `S102`, … (all seeded as enrolled), and the **first** `--cheaters` of them
+cheat. Open the teacher page on the same exam id first and the alerts appear as they happen.
 
 ## Known gaps
 
-- `POST /api/v1/sessions/{sid}/activity` and `GET /api/v1/exams/{id}/events` are specified and
-  routed but **not implemented** (plan §10, items 6–7, owner Raid). Both pages feature-detect
-  them and degrade with an explanation instead of erroring.
-- **No registrar SOAP adapter**, which is why Compose runs `fake-registrar`. The SOAP service
-  itself is up and serves its WSDL.
-- `exam-simulator` is an empty folder; its Compose block is commented out behind a `demo`
-  profile.
-- No CI. Every check in this file is run by hand.
-- Two tabs on one session interfere with each other — a `session-service` registry keyed by
-  session id rather than per subscription (reported, owner Abedorahmen).
+- **`serverTime` is always `null`** on the `tick` payload: `session-service`'s ticker never sets
+  it, although the field exists in the proto and `SessionInfo` does set it. Harmless — the page
+  renders `remainingMs` — and the chronometer label says so rather than hiding it.
+- **Recovery from a `session-service` restart is not instant.** The gRPC channel backs off
+  exponentially after repeated failures, so the first reconnection attempt or two still answer
+  `503`. The page retries every 5 seconds and recovers on its own, typically within 20 seconds.
+- **Auto-expiry latency is 2–6 seconds**, not a hard 5. The sweep runs on a 5-second
+  `fixedDelay`, so worst-case detection is one full interval plus the grading work.
+- **Only `SOA101` and `OLD100` exist as courses.** An exam on any other `courseCode` is graded
+  normally but its grade is rejected by the registrar with `EXAM_PERIOD_CLOSED` and never
+  retried. Use `SOA101`. (`OLD100` exists to demonstrate the rejection.)
+- **No CI.** Every check in this file is run by hand.
 
 ## Contracts
 

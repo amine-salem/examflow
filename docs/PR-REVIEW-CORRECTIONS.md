@@ -283,7 +283,41 @@ No test was weakened or deleted to make the build pass.
 
 ---
 
-## 7. Known issues left in place, deliberately
+## 7. What was verified on the running system
+
+All seven containers healthy, **no Spring profile active** — every leg real, nothing faked.
+Run on 8 Dec 2026 against `integration/final`.
+
+| Check | Evidence |
+|---|---|
+| Context starts with the real SOAP adapter (§1.2) | `exam-service` healthy; log says `No active profile set` |
+| Eligibility really goes over SOAP (§2.3) | `S002` → `403 FEES_UNPAID`, `S003` → `403 STUDENT_NOT_ENROLLED`, `S001` → `201`; and three rows in `eligibility_snapshot`, a table **only** the real adapter writes |
+| Real gRPC chrono | one `tick` per second on the student stream; `FakeSessionPort` never ticks |
+| Activity reaches session-service (§2.1) | `POST /activity` → `204`; `warning` events then appeared on the student stream at counts 2 and 3 |
+| Teacher feed receives exam-scoped events (§2.2) | two `alert` events on `GET /exams/{id}/events` — impossible before the `oneof` fix |
+| Alert level is parseable (§3.1) | payload carries `"level":"ALERT"`, not `null` |
+| Teacher stream answers 404 properly (§3.3) | unknown exam → `404` **with** `code: EXAM_NOT_FOUND`; unmapped path → `404` **without** a code |
+| SSE survives the gateway timeout | stream held open 20 s, well past the 10 s global `response-timeout` |
+| Two tabs on one session (#26) | both tabs received all 11 ticks; closing one left the other ticking to 21 |
+| Full student flow | three answer types saved (`204` each), submit → `grade20: 20.00` |
+| Grade published over SOAP (#22) | row in registrar's own `published_grade`, 4.6 s after submit, `attempts = 0` |
+| Auto-expiry with no browser | `EXPIRED` and graded **2.0–5.5 s** after `ends_at` across several sessions |
+| Outage behaviour | `unavailable` + `retryAfterSec: 5` on the stream, chronometer **frozen**; `/start` and `/activity` → `503` + `Retry-After: 5` |
+| Recovery | ticks resumed unaided; the first attempt or two still answer `503` because of gRPC reconnect backoff, clearing within ~20 s |
+| Swagger (§4.1) | **12 operations**, up from 9 — the two new ones appear only because `@ResponseBody` was added |
+| Simulator (#28) | 9 alerts in 60 s, all from `S101`, the designated cheater; the honest students raised none |
+| Browser, both pages | teacher feed live with alert rows; student page `activity: reporting`, answers saved, handed in for `5.22 / 20`; **no console errors**, and **zero** `unhandled exception` lines in any service log |
+
+Two honest caveats from that run, both now in the README's Known gaps:
+
+- **Auto-expiry is 2–6 s, not a hard 5 s.** The sweep is a 5-second `fixedDelay`, so worst case
+  is a full interval plus the grading work. One measured session took 5.5 s.
+- **Recovery after a `session-service` restart is not instant** — gRPC backs off exponentially
+  after repeated failures. The page's 5-second retry loop recovers on its own.
+
+---
+
+## 8. Known issues left in place, deliberately
 
 - **`SessionIntegrationTest` binds the fixed port 9090** rather than `grpc.server.port=0`, so
   `mvn -f session-service/pom.xml verify` fails with two context-load errors whenever the stack is

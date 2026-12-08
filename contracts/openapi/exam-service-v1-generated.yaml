@@ -163,6 +163,46 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/SubmissionResultResponse"
+  /sessions/{sid}/activity:
+    post:
+      tags:
+      - sessions
+      summary: Report a batch of activity events
+      description: "Heartbeats, tab changes and copy/paste for one sitting, at most\
+        \ 50 per call. Forwarded to session-service as the client-streaming `MonitoringService.SendActivityEvents`,\
+        \ which is what raises `warning` and `alert` on the live streams. Answers\
+        \ 204 only once session-service has accepted the batch."
+      operationId: reportActivity
+      parameters:
+      - name: sid
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: X-Student-Id
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ActivityRequest"
+        required: true
+      responses:
+        "403":
+          description: NOT_SESSION_OWNER
+        "404":
+          description: SESSION_NOT_FOUND
+        "400":
+          description: VALIDATION_FAILED
+        "503":
+          description: SESSION_SERVICE_UNAVAILABLE
+        "204":
+          description: Accepted
+        "409":
+          description: SESSION_CLOSED
   /exams:
     post:
       tags:
@@ -352,6 +392,42 @@ paths:
             text/event-stream:
               schema:
                 $ref: "#/components/schemas/SseEmitter"
+  /exams/{id}/events:
+    get:
+      tags:
+      - exams
+      summary: Stream an exam's live monitoring events
+      description: "Server-Sent Events for the whole exam: `alert` and `presence`\
+        \ for every student sitting it, plus `unavailable`, and a `: keep-alive` comment\
+        \ every 15 seconds (payloads in `contracts/sse-events.md`). `tick`, `warning`\
+        \ and `closed` belong to a student's own session stream and never appear here."
+      operationId: streamExamEvents
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        "404":
+          description: EXAM_NOT_FOUND
+          content:
+            text/event-stream:
+              schema:
+                $ref: "#/components/schemas/SseEmitter"
+        "503":
+          description: SESSION_SERVICE_UNAVAILABLE
+          content:
+            text/event-stream:
+              schema:
+                $ref: "#/components/schemas/SseEmitter"
+        "200":
+          description: "The stream, text/event-stream"
+          content:
+            text/event-stream:
+              schema:
+                $ref: "#/components/schemas/SseEmitter"
 components:
   schemas:
     SaveAnswerRequest:
@@ -490,6 +566,34 @@ components:
         submittedAt:
           type: string
           format: date-time
+    ActivityItem:
+      required:
+      - at
+      - type
+      type: object
+      properties:
+        type:
+          type: string
+          enum:
+          - HEARTBEAT
+          - TAB_HIDDEN
+          - TAB_VISIBLE
+          - COPY
+          - PASTE
+        at:
+          type: string
+          format: date-time
+    ActivityRequest:
+      required:
+      - events
+      type: object
+      properties:
+        events:
+          maxItems: 50
+          minItems: 0
+          type: array
+          items:
+            $ref: "#/components/schemas/ActivityItem"
     StartExamResponse:
       type: object
       properties:
