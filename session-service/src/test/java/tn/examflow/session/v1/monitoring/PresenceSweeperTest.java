@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import tn.examflow.session.v1.ActivityEvent;
 import tn.examflow.session.v1.ActivityType;
 import tn.examflow.session.v1.SessionEvent;
+import tn.examflow.session.v1.sessions.SessionLookup;
 
 /**
  * Presence unit tests from the plan: disconnected after 15 s, nothing during
@@ -35,6 +36,7 @@ class PresenceSweeperTest {
     private List<SavedAlert> savedAlerts;
     private List<Broadcast> broadcasts;
     private MonitoringProperties properties;
+    private SessionLookup sessionLookup;
     private PresenceSweeper sweeper;
     private ActivityProcessor processor;
 
@@ -47,13 +49,14 @@ class PresenceSweeperTest {
         properties = new MonitoringProperties();
         properties.setHeartbeatTimeout(Duration.ofSeconds(15));
         properties.setStartupGrace(Duration.ofSeconds(15));
+        sessionLookup = id -> true;
 
         AlertStore alertStore = (sid, exam, student, kind, count, message, at) ->
                 savedAlerts.add(new SavedAlert(sid, exam, student, kind, count, message, at));
         EventBroadcaster broadcaster = (key, event) ->
                 broadcasts.add(new Broadcast(key, (SessionEvent) event));
 
-        sweeper = new PresenceSweeper(store, alertStore, broadcaster, properties, clock);
+        sweeper = new PresenceSweeper(store, alertStore, broadcaster, sessionLookup, properties, clock);
         processor = new ActivityProcessor(
                 id -> new SessionChecker.Info(SessionChecker.Status.OPEN, EXAM, STUDENT),
                 store, alertStore, new CheatPolicy(2, 4, 1), broadcaster, clock);
@@ -83,6 +86,22 @@ class PresenceSweeperTest {
     @Test
     void nothingHappensDuringStartupGrace() {
         clock.advance(Duration.ofSeconds(10)); // still inside 15 s grace
+        sweeper.sweep();
+
+        assertEquals("CONNECTED", store.stateOf(SID));
+        assertTrue(broadcasts.isEmpty());
+        assertTrue(savedAlerts.isEmpty());
+    }
+
+    @Test
+    void skipsClosedSessionWithoutDisconnectedWarningOrAlert() {
+        AlertStore alertStore = (sid, exam, student, kind, count, message, at) ->
+                savedAlerts.add(new SavedAlert(sid, exam, student, kind, count, message, at));
+        EventBroadcaster broadcaster = (key, event) ->
+                broadcasts.add(new Broadcast(key, (SessionEvent) event));
+        sweeper = new PresenceSweeper(store, alertStore, broadcaster, id -> false, properties, clock);
+
+        clock.advance(Duration.ofSeconds(16));
         sweeper.sweep();
 
         assertEquals("CONNECTED", store.stateOf(SID));

@@ -4,6 +4,7 @@ import java.time.Clock;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import tn.examflow.session.v1.sessions.SessionLookup;
 
 @Configuration
 @EnableConfigurationProperties(MonitoringProperties.class)
@@ -23,5 +24,14 @@ public class MonitoringConfig {
                 properties.getTabSwitchWarn(),
                 properties.getTabSwitchAlert(),
                 properties.getPasteAlert());
+    }
+
+    /**
+     * Bridge until sessions/ owns a real {@link SessionLookup} bean.
+     * Uses the existing {@link SessionChecker} so PresenceSweeper can skip closed sessions.
+     */
+    @Bean
+    public SessionLookup sessionLookup(SessionChecker sessionChecker) {
+        return sessionId -> sessionChecker.check(sessionId).status() == SessionChecker.Status.OPEN;
     }
 }
