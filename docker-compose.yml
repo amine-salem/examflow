@@ -87,7 +87,33 @@ services:
       retries: 10
       start_period: 40s
 
-  # session-service, exam-service and api-gateway are added in the next commits.
+  session-service:
+    build:
+      context: .
+      dockerfile: session-service/Dockerfile
+    environment:
+      # Inside examflow-net the database is reached by its service name.
+      MONGODB_URI: mongodb://${MONGO_USER:?MONGO_USER is required, copy .env.example to .env}:${MONGO_PASSWORD:?MONGO_PASSWORD is required}@session-db:27017/session-db?authSource=admin
+      TAB_SWITCH_WARN: ${TAB_SWITCH_WARN:?TAB_SWITCH_WARN is required, copy .env.example to .env}
+      TAB_SWITCH_ALERT: ${TAB_SWITCH_ALERT:?TAB_SWITCH_ALERT is required, copy .env.example to .env}
+      PASTE_ALERT: ${PASTE_ALERT:?PASTE_ALERT is required, copy .env.example to .env}
+      HEARTBEAT_TIMEOUT: ${HEARTBEAT_TIMEOUT:?HEARTBEAT_TIMEOUT is required, copy .env.example to .env}
+      STARTUP_GRACE: ${STARTUP_GRACE:?STARTUP_GRACE is required, copy .env.example to .env}
+    ports:
+      - "9090:9090"          # gRPC MonitoringService / SessionService
+    depends_on:
+      session-db:
+        condition: service_healthy
+    networks:
+      - examflow-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8082/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  # exam-service and api-gateway are added in the next commits.
 
   # Demo-only fake students (owner: Raid). Not started by plain `compose up`.
   #   docker compose --profile demo run --rm exam-simulator --exam-id=... --students=3 --cheaters=1
