@@ -1,20 +1,107 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>ExamFlow</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ExamFlow - student</title>
+  <!--
+    The student page [plan section 7 item 10]. Served by api-gateway from
+    classpath:/static/, so every call below is a same-origin relative URL under /api/v1 -
+    there is no CORS configuration in this repository and none is wanted.
+
+    Identity is a plain X-Student-Id header: there is no login (decision 1). The one
+    exception is the live stream, where the student id travels as a query parameter,
+    because a browser cannot set headers on an EventSource.
+  -->
+  <link rel="stylesheet" href="app.css">
 </head>
-<body>
-<!--
-  Placeholder. The student and teacher views are built on Day 4-5 (plan section 7,
-  item 11). This file exists today only to prove that GET / is served from
-  classpath:/static/ by the gateway, which section 7 asks to be verified before
-  the page is written - if it had not worked, the page would have had to be served
-  from exam-service instead.
--->
-<h1>ExamFlow</h1>
-<p>Gateway is up. The exam page is built on Day 4.</p>
-<p>API is proxied at <code>/api/v1/</code>.</p>
+<body data-page="student">
+
+<header>
+  <h1>ExamFlow</h1>
+  <span class="sub">student</span>
+  <nav>
+    <a href="teacher.html">Teacher view</a>
+    <a href="/api/v1/swagger-ui.html">API docs</a>
+  </nav>
+</header>
+
+<main>
+
+  <section class="panel" id="setup">
+    <h2>Sit an exam</h2>
+    <div class="row">
+      <div>
+        <label for="studentId">Student id</label>
+        <input type="text" id="studentId" maxlength="64" placeholder="S001" autocomplete="off">
+      </div>
+      <div style="flex: 2 1 22rem">
+        <label for="examId">Exam id</label>
+        <input type="text" id="examId" placeholder="paste the exam id" autocomplete="off">
+      </div>
+      <div style="flex: 0 0 auto; align-self: flex-end">
+        <button id="startBtn">Start</button>
+      </div>
+    </div>
+    <p class="hint">
+      Seeded students: <code>S001</code> sits the exam, <code>S002</code> has unpaid fees,
+      <code>S003</code> is not enrolled. Create an exam on the
+      <a href="teacher.html">teacher view</a> to get an id.
+    </p>
+    <div id="setupNotices"></div>
+  </section>
+
+  <div id="room" class="hidden">
+    <div class="room">
+      <div>
+        <div class="chrono" id="chrono">--:--</div>
+        <div class="meta" id="chronoMeta">waiting for the first tick</div>
+      </div>
+      <div class="spacer"></div>
+      <div>
+        <div class="meta">session <span class="mono" id="sidOut">-</span></div>
+        <div class="meta">ends <span id="endsAtOut">-</span></div>
+      </div>
+      <div>
+        <span class="pill" id="streamPill">stream: idle</span>
+        <span class="pill" id="activityPill">activity: idle</span>
+      </div>
+      <div>
+        <button id="submitBtn">Hand in</button>
+      </div>
+    </div>
+
+    <div id="notices"></div>
+
+    <section class="panel hidden" id="resultPanel">
+      <h2>Result</h2>
+      <div id="resultBody"></div>
+    </section>
+
+    <section class="panel">
+      <h2>Questions</h2>
+      <div id="questions"><p class="empty">Loading the paper...</p></div>
+    </section>
+
+    <section class="panel">
+      <h2>Warnings</h2>
+      <div id="warnings"><p class="empty">None.</p></div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <h2>My results</h2>
+    <div class="row tight">
+      <div style="flex: 0 0 auto; align-self: flex-end">
+        <button class="secondary" id="resultsBtn">Refresh my results</button>
+      </div>
+    </div>
+    <div id="resultsBody"><p class="empty">Not loaded.</p></div>
+  </section>
+
+</main>
+
+<script src="api.js"></script>
+<script src="exam.js"></script>
 </body>
 </html>

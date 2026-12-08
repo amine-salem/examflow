@@ -1,5 +1,8 @@
 package tn.examflow.exam.live;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
@@ -8,6 +11,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import tn.examflow.exam.port.DependencyUnavailable;
@@ -36,6 +40,7 @@ import java.time.Instant;
  */
 @Controller
 @RequestMapping("/sessions")
+@Tag(name = "sessions")
 public class SessionEventsController {
 
     private static final Logger log = LoggerFactory.getLogger(SessionEventsController.class);
@@ -64,6 +69,18 @@ public class SessionEventsController {
     }
 
     @GetMapping(value = "/{sid}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @ResponseBody
+    @Operation(summary = "Stream a sitting's live events",
+            description = "Server-Sent Events: `tick` once a second, plus `warning`, `closed` "
+                    + "and `unavailable` (payloads in `contracts/sse-events.md`). The student "
+                    + "id is a query parameter, not the `X-Student-Id` header every other "
+                    + "operation uses, because a browser cannot set headers on an "
+                    + "`EventSource`. A browser does not retry after a 503, so the page reads "
+                    + "`Retry-After` and reconnects itself.")
+    @ApiResponse(responseCode = "200", description = "The stream, text/event-stream")
+    @ApiResponse(responseCode = "403", description = "NOT_SESSION_OWNER", content = {})
+    @ApiResponse(responseCode = "404", description = "SESSION_NOT_FOUND", content = {})
+    @ApiResponse(responseCode = "503", description = "SESSION_SERVICE_UNAVAILABLE", content = {})
     public SseEmitter streamEvents(@PathVariable String sid, @RequestParam String studentId) {
 
         // Ownership first, and the order is the point. This is a local indexed read that yields
@@ -97,8 +114,18 @@ public class SessionEventsController {
                         } catch (IOException e) {
                             // The browser is gone. Completing triggers onCompletion below,
                             // which cancels the gRPC stream.
+                            //
+                            // complete(), NOT completeWithError(e), and the difference is
+                            // visible in the log. completeWithError re-dispatches the
+                            // exception through the container to the exception resolvers, so
+                            // it reached ApiExceptionHandler's catch-all and printed a full
+                            // AsyncRequestNotUsableException stack trace at ERROR - once per
+                            // student closing a tab - while trying to write a 500 body to a
+                            // socket that had already gone. There is nobody left to report an
+                            // error to: the debug line above is the whole truth, and
+                            // onCompletion still releases the gRPC subscription either way.
                             log.debug("stream for session {} closed by the client", sid);
-                            emitter.completeWithError(e);
+                            emitter.complete();
                         }
                     }
 

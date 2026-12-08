@@ -1,5 +1,6 @@
 package tn.examflow.session.v1.sessions;
 
+import io.grpc.stub.ServerCallStreamObserver;
 import io.grpc.stub.StreamObserver;
 import net.devh.boot.grpc.server.service.GrpcService;
 import tn.examflow.session.v1.*;
@@ -7,6 +8,7 @@ import tn.examflow.session.v1.monitoring.EventBroadcasterImpl;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.function.Consumer;
 
 @GrpcService
 public class SessionServiceImpl extends SessionServiceGrpc.SessionServiceImplBase {
@@ -29,7 +31,7 @@ public class SessionServiceImpl extends SessionServiceGrpc.SessionServiceImplBas
             responseObserver.onNext(mapToSessionInfo(session));
             responseObserver.onCompleted();
         } catch (Exception e) {
-            responseObserver.onError(e); // L'erreur sera gérée par le @GrpcAdvice
+            responseObserver.onError(e); 
         }
     }
 
@@ -56,25 +58,33 @@ public class SessionServiceImpl extends SessionServiceGrpc.SessionServiceImplBas
     }
 
     @Override
-    public void watchSession(WatchRequest request, StreamObserver<SessionEvent> responseObserver) {
-        String sessionId = request.getSessionId();
-        
-        // On s'enregistre pour recevoir les événements du Ticker
-        broadcaster.register(sessionId, event -> {
+    public void watchSession(WatchRequest request, StreamObserver<tn.examflow.session.v1.SessionEvent> responseObserver) {
+        // WatchRequest carries a `oneof scope { session_id = 1; exam_id = 2; }`. Reading
+        // getSessionId() unconditionally returns "" for an exam-scoped watch, so the
+        // teacher's stream used to register under the empty key and never receive the
+        // alerts that ActivityProcessor and PresenceSweeper broadcast under the exam id.
+        String key = request.getScopeCase() == WatchRequest.ScopeCase.EXAM_ID
+                ? request.getExamId()
+                : request.getSessionId();
+
+        // On crée l'auditeur avec le nom complet pour éviter le conflit
+        Consumer<tn.examflow.session.v1.SessionEvent> listener = event -> {
             synchronized (responseObserver) {
-                responseObserver.onNext(event); // ENVOI SYNCHRONISÉ (Règle d'or du PDF)
+                responseObserver.onNext(event);
             }
-        });
+        };
+
+        // On l'enregistre
+        broadcaster.register(key, listener);
 
         // Quand le client se déconnecte, on nettoie
-        if (responseObserver instanceof io.grpc.stub.ServerCallStreamObserver) {
-            ((io.grpc.stub.ServerCallStreamObserver<SessionEvent>) responseObserver).setOnCancelHandler(() -> {
-                broadcaster.unregister(sessionId);
+        if (responseObserver instanceof ServerCallStreamObserver) {
+            ((ServerCallStreamObserver<tn.examflow.session.v1.SessionEvent>) responseObserver).setOnCancelHandler(() -> {
+                broadcaster.unregister(key, listener);
             });
         }
     }
 
-    // Méthode utilitaire pour transformer notre classe Session en objet gRPC
     private SessionInfo mapToSessionInfo(Session session) {
         long remainingMs = Math.max(0, Duration.between(Instant.now(), session.getEndsAt()).toMillis());
         return SessionInfo.newBuilder()

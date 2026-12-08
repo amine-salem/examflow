@@ -7,8 +7,8 @@ import java.time.Instant;
  *
  * <p><b>Implemented by Talel</b> over SOAP, in {@code integration/registrar/}.
  * <b>Used by Amine</b> in {@code StartExamUseCase}. Until the real adapter is merged, the
- * business code runs against {@code port.fake.FakeEligibilityPort} under the {@code fake}
- * Spring profile.
+ * business code runs against {@code port.fake.FakeEligibilityPort} under the
+ * {@code fake-registrar} Spring profile (or {@code fake}, which includes it).
  *
  * <p>Returning normally means "allowed". There is no boolean: a refusal is an exception, so a
  * caller cannot forget to check it.

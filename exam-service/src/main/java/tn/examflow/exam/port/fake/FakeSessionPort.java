@@ -16,17 +16,25 @@ import tn.examflow.exam.port.SessionPort;
 /**
  * Stand-in for Abedorahmen's gRPC adapter, so start, submit and finalize can be built from Day 1.
  *
- * <p>Active only under the {@code fake} Spring profile. It keeps sessions in memory and applies
+ * <p>Active under the {@code fake-session} Spring profile, which {@code fake} also pulls in
+ * (see {@code spring.profiles.group} in {@code application.yml}). It keeps sessions in memory
+ * and applies
  * the rules the real service applies, so the swap on Day 3 changes nothing for callers:
  * {@code endsAt = min(now + duration, windowEnd)} (decision 4), {@code open} and {@code close}
  * are safe to repeat, and {@code remainingMs} is never negative.
  *
  * <p>The streams are deliberately inert: they accept a listener and return a subscription that
  * can be cancelled, but no ticks arrive. Ticks are session-service's job, and the page's live
- * parts are built on Day 3 against the real thing.
+ * parts are built against the real thing.
+ *
+ * <p><b>That inertness is why this bean has a profile of its own.</b> While it shared
+ * {@code fake} with {@link FakeEligibilityPort}, any run that faked the registrar also faked
+ * sessions, so the live page was silent and the demo had nothing to show. Pick
+ * {@code fake-registrar} to keep real gRPC sessions, or {@code fake} for a run that needs no
+ * network at all - which is what the unit tests and the REST integration test use.
  */
 @Component
-@Profile("fake")
+@Profile("fake-session")
 public class FakeSessionPort implements SessionPort {
 
     private final Clock clock;

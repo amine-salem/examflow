@@ -9,7 +9,8 @@ import java.util.List;
  * <p><b>Implemented by Abedorahmen</b> over gRPC, in {@code integration/session/}.
  * <b>Used by Amine</b> (start and finalize), <b>Abedorahmen</b> (student stream) and
  * <b>Raid</b> (activity and teacher stream). Until the real adapter is merged, callers run
- * against {@code port.fake.FakeSessionPort} under the {@code fake} Spring profile.
+ * against {@code port.fake.FakeSessionPort} under the {@code fake-session} Spring profile (or
+ * {@code fake}, which includes it).
  *
  * <p>Nothing here mentions gRPC. The adapter sets the 2-second deadline on the unary calls
  * ({@link #open}, {@link #getState}, {@link #close}), never on the streams, and maps every

@@ -1,0 +1,35 @@
+# SOAP client settings for registrar-service (owner: Talel, plan section 8).
+# Imported by exam-service's application.yml via spring.config.import.
+
+registrar:
+  client:
+    url: http://${REGISTRAR_SERVICE_HOST:localhost}:${REGISTRAR_SERVICE_PORT:8083}/ws
+    connect-timeout: 1s
+    read-timeout: 2s
+  eligibility-cache-ttl: ${ELIGIBILITY_CACHE_TTL:PT24H}
+
+resilience4j:
+  circuitbreaker:
+    # Lower aspect order runs outside Retry so all retry attempts are evaluated as one call
+    # and the fallback runs only after retries are exhausted (or immediately when open).
+    circuitBreakerAspectOrder: 100
+    instances:
+      registrar:
+        slidingWindowType: COUNT_BASED
+        slidingWindowSize: 10
+        minimumNumberOfCalls: 4
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
+        automaticTransitionFromOpenToHalfOpenEnabled: true
+        ignoreExceptions:
+          - tn.examflow.exam.integration.registrar.RegistrarBusinessFaultException
+  retry:
+    retryAspectOrder: 200
+    instances:
+      registrar:
+        maxAttempts: 2
+        waitDuration: 200ms
+        enableExponentialBackoff: true
+        exponentialBackoffMultiplier: 2
+        ignoreExceptions:
+          - tn.examflow.exam.integration.registrar.RegistrarBusinessFaultException

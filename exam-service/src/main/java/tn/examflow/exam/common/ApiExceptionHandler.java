@@ -12,10 +12,12 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.ObjectError;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import tn.examflow.exam.port.DependencyUnavailable;
@@ -132,16 +134,51 @@ public class ApiExceptionHandler {
     }
 
     /**
-     * The catch-all.
+     * A client that walked away mid-stream. Not an error, and nothing to send.
      *
-     * <p><b>No {@code code} on this one, deliberately.</b> There is no 500 among the 14 codes, and
-     * inventing one would need a {@code contract/} PR approved by every consumer. Leaving it out
-     * breaks no documented response shape either, because the contract documents no 500 response
-     * at all - while section 4.1's rule still holds: no stack trace, no SQL, no SOAP envelope and
-     * no gRPC internals reach the client. The cause is logged here instead.
+     * <p>Spring raises this when a write to an async response fails because the socket is gone -
+     * a student closing the exam tab, every time. It extends {@code IOException}, so
+     * {@code SessionEventsController} already catches it and completes the emitter; this handler
+     * is the backstop for the paths that do not, and it exists because the alternative is the
+     * catch-all printing a stack trace at ERROR for an entirely routine event.
+     *
+     * <p>Returns {@code void} deliberately: the response is finished, the connection is dead,
+     * and a {@code ProblemDetail} written here would only raise a second broken pipe.
+     */
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    public void handleClientGone(AsyncRequestNotUsableException e) {
+        log.debug("async response no longer usable - the client disconnected: {}", e.getMessage());
+    }
+
+    /**
+     * The catch-all, and the one place a Spring MVC exception keeps the status it meant.
+     *
+     * <p><b>Why the {@code ErrorResponse} branch exists.</b> Because this advice deliberately does
+     * not extend {@code ResponseEntityExceptionHandler} (see the class javadoc), nothing pre-maps
+     * Spring's own exceptions - so a request to a path no controller claims raised
+     * {@code NoResourceFoundException}, fell in here, and came back as <b>500</b>. Every unmapped
+     * URL therefore looked like a server fault: a client could not tell "that endpoint is not
+     * deployed yet" from "this service is broken", and every mistyped URL wrote a stack trace to
+     * the log. Spring 6 marks each exception that carries a meaningful status with
+     * {@code ErrorResponse}, so one {@code instanceof} restores all of them - 404 for an unmapped
+     * path, 405, 406, 415 - without naming them one by one, and the flat-file design survives.
+     *
+     * <p><b>No {@code code} on either branch, deliberately.</b> There is no 500 among the 14
+     * codes, and inventing one would need a {@code contract/} PR approved by every consumer. Nor
+     * may an unmapped 404 borrow {@code EXAM_NOT_FOUND}: that would assert the endpoint exists and
+     * the exam does not. The <i>absence</i> of {@code code} is the honest signal, and the web page
+     * reads it exactly that way - a 404 carrying a {@code code} means "no such exam", a 404
+     * without one means "not deployed yet". Section 4.1's rule holds on both paths: no stack
+     * trace, no SQL, no SOAP envelope and no gRPC internals reach the client.
      */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ProblemDetail> handleUnexpected(Exception e) {
+        if (e instanceof ErrorResponse spring) {
+            HttpStatus status = HttpStatus.resolve(spring.getStatusCode().value());
+            if (status != null && status != HttpStatus.INTERNAL_SERVER_ERROR) {
+                return springFailure(status, e);
+            }
+        }
         log.error("unhandled exception", e);
         ProblemDetail detail = ProblemDetail.forStatus(HttpStatus.INTERNAL_SERVER_ERROR);
         detail.setTitle(HttpStatus.INTERNAL_SERVER_ERROR.getReasonPhrase());
@@ -149,6 +186,28 @@ public class ApiExceptionHandler {
         return ResponseEntity.internalServerError()
                 .contentType(MediaType.APPLICATION_PROBLEM_JSON)
                 .body(detail);
+    }
+
+    /**
+     * Renders a Spring MVC exception at its own status.
+     *
+     * <p>Logged at {@code warn} with the message but no stack trace: an unmapped URL is a client
+     * mistake, and a scan of a hundred of them must not fill the log with traces. The {@code
+     * detail} is written here rather than taken from {@code e.getMessage()}, which would echo the
+     * requested path back ("No static resource exams/.../events") - closer to a leak than to
+     * information.
+     */
+    private ResponseEntity<ProblemDetail> springFailure(HttpStatus status, Exception e) {
+        log.warn("{} {} - {}", status.value(), e.getClass().getSimpleName(), e.getMessage());
+        ProblemDetail problem = ProblemDetail.forStatus(status);
+        problem.setTitle(status.getReasonPhrase());
+        problem.setDetail(
+                status == HttpStatus.NOT_FOUND
+                        ? "No endpoint matches this request."
+                        : "The request could not be completed.");
+        return ResponseEntity.status(status)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(problem);
     }
 
     private ResponseEntity<ProblemDetail> validationFailure(String detail) {

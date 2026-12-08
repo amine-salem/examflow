@@ -20,7 +20,12 @@ COPY registrar-service/pom.xml registrar-service/pom.xml
 COPY registrar-service/src registrar-service/src
 
 # Tests are run by "mvn verify" on a developer machine, not during the image build.
-RUN mvn -f registrar-service/pom.xml -B -DskipTests clean package
+# A BuildKit cache mount for the Maven repository. Without it every image build
+# re-downloads the whole dependency tree, because a failed RUN layer caches nothing -
+# so on a flaky connection the build can fail indefinitely, each attempt starting from
+# zero. The cache is shared by all five images (same id), so the second build onwards is
+# both fast and resilient. Needs BuildKit, which Docker Desktop uses by default.
+RUN --mount=type=cache,id=examflow-m2,target=/root/.m2 mvn -f registrar-service/pom.xml -B -DskipTests clean package
 
 # ----------------------------------------------------------------- run stage
 FROM eclipse-temurin:17-jre-alpine

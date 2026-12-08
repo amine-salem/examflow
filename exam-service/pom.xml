@@ -180,6 +180,36 @@
                     </execution>
                 </executions>
             </plugin>
+
+            <!--
+                Testcontainers needs this to reach Docker, and the failure it prevents is
+                thoroughly misleading.
+
+                Spring Boot 3.3.13 manages Testcontainers 1.19.x, whose bundled docker-java
+                negotiates Docker API version 1.32. Docker Engine 29 raised its minimum
+                supported API to 1.40, so every call comes back `400 Bad Request` with an empty
+                body - which Testcontainers reports as "Could not find a valid Docker
+                environment", even while the daemon is running, `docker ps` works and
+                postgres:16-alpine is already pulled locally. Measured, not assumed:
+                `DOCKER_API_VERSION=1.32 docker info` reproduces the identical empty 400 through
+                the CLI, and 1.44 succeeds.
+
+                `api.version` is the property docker-java itself reads
+                (DefaultDockerClientConfig); the DOCKER_API_VERSION variable the CLI honours is
+                never consulted, which is why exporting it changes nothing. 1.40 is pinned
+                rather than something newer because it is this engine's own declared minimum and
+                has shipped since Docker 19.03 - it cannot be too new for anyone on the team.
+                Override with -Dapi.version=... if a machine ever needs otherwise.
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <systemPropertyVariables>
+                        <api.version>1.40</api.version>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
         </plugins>
     </build>
 

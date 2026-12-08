@@ -19,6 +19,26 @@ spring:
   application:
     name: exam-service
 
+  # Which stand-ins are active, and why they are two names rather than one.
+  #
+  # The fakes in port/fake/ replace two different missing things: Talel's SOAP adapter
+  # (never written) and Abedorahmen's gRPC adapter (written and merged). While both sat
+  # under a single 'fake' profile they were inseparable, and that made the live demo
+  # impossible: 'fake' also swapped out SessionGrpcAdapter, and FakeSessionPort's streams
+  # are deliberately inert, so no tick ever reached the page - while running with no
+  # profile at all failed to start, because nothing implements EligibilityPort.
+  #
+  #   fake-registrar   fake eligibility + REAL gRPC sessions  <- the demo, and compose
+  #   fake-session     fake sessions (inert streams)          <- needs a SOAP adapter to be useful
+  #   fake             both of the above, no network at all    <- unit tests, integration test,
+  #                                                              local run without Docker
+  #
+  # 'fake' is kept as a group so every existing command, test and document that names it
+  # behaves exactly as before.
+  profiles:
+    group:
+      fake: fake-registrar,fake-session
+
   # 'optional:' is load-bearing. Neither file exists yet; a non-optional import
   # that cannot be resolved stops the application from starting at all.
   config:
@@ -88,7 +108,12 @@ logging:
 spring:
   config:
     activate:
-      on-profile: fake
+      # Any of the three stand-in profiles, not just 'fake'. The password below is a
+      # development convenience, and a developer running 'fake-registrar' to see live ticks
+      # needs it just as much as one running 'fake'. The real rule is untouched: with no
+      # profile at all there is still no default, so a production start without
+      # EXAM_DB_PASSWORD fails loudly [section 4] instead of guessing.
+      on-profile: "fake | fake-registrar | fake-session"
   datasource:
     password: ${EXAM_DB_PASSWORD:examflow}
 logging:
