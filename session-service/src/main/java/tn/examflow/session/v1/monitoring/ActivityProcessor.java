@@ -101,7 +101,7 @@ public class ActivityProcessor {
         String message = "Alert: " + kind + " x" + count;
         Alert a = Alert.newBuilder()
                 .setExamId(examId).setSessionId(e.getSessionId()).setStudentId(e.getStudentId())
-                .setKind(kind).setLevel("CRITICAL").setCount(count)
+                .setKind(kind).setLevel("ALERT").setCount(count)
                 .setMessage(message)
                 .setAt(ts(now)).build();
         SessionEvent ev = SessionEvent.newBuilder()

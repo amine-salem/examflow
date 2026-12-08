@@ -59,8 +59,14 @@ public class SessionServiceImpl extends SessionServiceGrpc.SessionServiceImplBas
 
     @Override
     public void watchSession(WatchRequest request, StreamObserver<tn.examflow.session.v1.SessionEvent> responseObserver) {
-        String sessionId = request.getSessionId();
-        
+        // WatchRequest carries a `oneof scope { session_id = 1; exam_id = 2; }`. Reading
+        // getSessionId() unconditionally returns "" for an exam-scoped watch, so the
+        // teacher's stream used to register under the empty key and never receive the
+        // alerts that ActivityProcessor and PresenceSweeper broadcast under the exam id.
+        String key = request.getScopeCase() == WatchRequest.ScopeCase.EXAM_ID
+                ? request.getExamId()
+                : request.getSessionId();
+
         // On crée l'auditeur avec le nom complet pour éviter le conflit
         Consumer<tn.examflow.session.v1.SessionEvent> listener = event -> {
             synchronized (responseObserver) {
@@ -69,12 +75,12 @@ public class SessionServiceImpl extends SessionServiceGrpc.SessionServiceImplBas
         };
 
         // On l'enregistre
-        broadcaster.register(sessionId, listener);
+        broadcaster.register(key, listener);
 
         // Quand le client se déconnecte, on nettoie
         if (responseObserver instanceof ServerCallStreamObserver) {
             ((ServerCallStreamObserver<tn.examflow.session.v1.SessionEvent>) responseObserver).setOnCancelHandler(() -> {
-                broadcaster.unregister(sessionId, listener);
+                broadcaster.unregister(key, listener);
             });
         }
     }

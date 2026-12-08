@@ -1,19 +1,18 @@
 package tn.examflow.session.v1.monitoring;
 
 import java.time.Clock;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.scheduling.annotation.EnableScheduling;
 
 @Configuration
-@EnableScheduling
 @EnableConfigurationProperties(MonitoringProperties.class)
 public class MonitoringConfig {
 
+    // @ConditionalOnMissingBean is only honoured in an @AutoConfiguration class; in a
+    // plain @Configuration it is registration-order dependent. session-service declares
+    // no other Clock, so the plain @Bean is both sufficient and honest.
     @Bean
-    @ConditionalOnMissingBean
     public Clock clock() {
         return Clock.systemUTC();
     }

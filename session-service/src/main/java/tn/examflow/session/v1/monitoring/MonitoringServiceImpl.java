@@ -11,6 +11,8 @@ import tn.examflow.session.v1.LiveExamRequest;
 import tn.examflow.session.v1.MonitoringServiceGrpc;
 import tn.examflow.session.v1.SessionEvent;
 
+import java.util.function.Consumer;
+
 @GrpcService
 public class MonitoringServiceImpl extends MonitoringServiceGrpc.MonitoringServiceImplBase {
 
@@ -71,6 +73,11 @@ public class MonitoringServiceImpl extends MonitoringServiceGrpc.MonitoringServi
         private final ServerCallStreamObserver<SessionEvent> call;
         private String sessionId;
 
+        // The broadcaster now keys a *set* of listeners per id, so unregister needs the
+        // very same Consumer instance back. An inline lambda could not be handed over,
+        // and every reconnect would leave a dead consumer in the set forever.
+        private Consumer<SessionEvent> listener;
+
         LiveExamHandler(ServerCallStreamObserver<SessionEvent> call) {
             this.call = call;
         }
@@ -86,9 +93,10 @@ public class MonitoringServiceImpl extends MonitoringServiceGrpc.MonitoringServi
                     processor.validate(request.getJoin().getSessionId(), request.getJoin().getStudentId());
                     sessionId = request.getJoin().getSessionId();
                     // gRPC streams are not thread-safe: synchronise every onNext
-                    broadcaster.register(sessionId, ev -> {
+                    listener = ev -> {
                         synchronized (call) { call.onNext(ev); }
-                    });
+                    };
+                    broadcaster.register(sessionId, listener);
                 } else if (request.hasEvent()) {
                     processor.process(request.getEvent());
                 }
@@ -109,8 +117,9 @@ public class MonitoringServiceImpl extends MonitoringServiceGrpc.MonitoringServi
 
         void cleanup() {
             if (sessionId != null) {
-                broadcaster.unregister(sessionId);
+                broadcaster.unregister(sessionId, listener);
                 sessionId = null;
+                listener = null;
             }
         }
     }
