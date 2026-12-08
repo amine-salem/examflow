@@ -1,0 +1,6 @@
+monitoring:
+  tab-switch-warn: ${TAB_SWITCH_WARN:2}
+  tab-switch-alert: ${TAB_SWITCH_ALERT:4}
+  paste-alert: ${PASTE_ALERT:1}
+  heartbeat-timeout: ${HEARTBEAT_TIMEOUT:PT15S}
+  startup-grace: ${STARTUP_GRACE:PT15S}
