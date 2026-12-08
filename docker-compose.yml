@@ -102,6 +102,15 @@ services:
       # keeps the healthcheck below honest without editing a file this service's owner
       # maintains [plan section 9].
       MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+      # Anti-cheat thresholds, read by monitoring.yml (PR #24). ":-" and not ":?" on
+      # purpose: each already defaults in monitoring.yml AND in MonitoringProperties, so a
+      # missing value is harmless, whereas ":?" aborts `compose up` for anyone whose .env
+      # predates these keys. Passwords stay ":?" - those must fail loudly.
+      TAB_SWITCH_WARN: ${TAB_SWITCH_WARN:-2}
+      TAB_SWITCH_ALERT: ${TAB_SWITCH_ALERT:-4}
+      PASTE_ALERT: ${PASTE_ALERT:-1}
+      HEARTBEAT_TIMEOUT: ${HEARTBEAT_TIMEOUT:-PT15S}
+      STARTUP_GRACE: ${STARTUP_GRACE:-PT15S}
     ports:
       # 9090 so the grpcurl scripts in docs/grpc/ work from the host; 8082 for actuator.
       # 27017 stays unpublished - the database is "closed" [section 6.9], and this machine
@@ -203,24 +212,32 @@ services:
       - examflow-net
     # No healthcheck here either - api-gateway/Dockerfile declares one.
 
-  # exam-simulator (owner: Raid, plan section 10 item 8) is deliberately NOT a service yet:
-  # exam-simulator/ holds only .gitkeep and has no Dockerfile, and a build: pointing at a
-  # missing Dockerfile fails `docker compose up --build` outright - an empty folder would
-  # make the whole system undemonstrable. Uncomment this once the module exists:
-  #
-  #   exam-simulator:
-  #     build:
-  #       context: .
-  #       dockerfile: exam-simulator/Dockerfile
-  #     environment:
-  #       EXAM_API_BASE: http://api-gateway:8080/api/v1
-  #       SESSION_SERVICE_HOST: session-service
-  #     depends_on:
-  #       api-gateway:
-  #         condition: service_healthy
-  #     networks:
-  #       - examflow-net
-  #     profiles: ["demo"]        # only runs with: docker compose --profile demo run ...
+  # Demo-only fake students and a deliberate cheater (owner: Raid, PR #28).
+  # NOT started by a plain `docker compose up` - it is behind the "demo" profile:
+  #   docker compose --profile demo run --rm exam-simulator --exam-id=<id> --students=3 --cheaters=1
+  exam-simulator:
+    profiles: ["demo"]
+    build:
+      context: .
+      dockerfile: exam-simulator/Dockerfile
+    environment:
+      # GATEWAY_BASE_URL is the only name exam-simulator/application.yml reads. An earlier
+      # draft of this file said EXAM_API_BASE and PR #23 said GATEWAY_URL; both left the
+      # default http://localhost:8080/api/v1 in place, which inside this container points
+      # at the simulator itself, so every startExam failed with connection refused.
+      GATEWAY_BASE_URL: http://api-gateway:8080/api/v1
+      SESSION_SERVICE_HOST: session-service
+      SESSION_SERVICE_GRPC_PORT: "9090"
+    depends_on:
+      # PR #28 declared none, so `compose --profile demo run` against a stopped stack
+      # raced both services. The simulator drives REST through the gateway and gRPC
+      # straight at session-service, so it needs both.
+      api-gateway:
+        condition: service_healthy
+      session-service:
+        condition: service_started
+    networks:
+      - examflow-net
 
 networks:
   examflow-net:
