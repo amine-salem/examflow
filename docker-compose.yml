@@ -87,8 +87,125 @@ services:
       retries: 10
       start_period: 40s
 
-  # session-service, exam-service, api-gateway and the demo-only exam-simulator
-  # are added in the next commits.
+  session-service:
+    build:
+      context: .
+      dockerfile: session-service/Dockerfile
+    environment:
+      # The database lives at session-db, but the credentials are MongoDB's *root* user,
+      # which exists only in the "admin" database - hence authSource. Without it the
+      # driver authenticates against session-db and fails with MongoSecurityException.
+      MONGODB_URI: mongodb://${MONGO_USER:?MONGO_USER is required}:${MONGO_PASSWORD:?MONGO_PASSWORD is required}@session-db:27017/session-db?authSource=admin
+      # session-service's application.yml has no management block, and Spring Boot only
+      # turns the liveness/readiness probes on by itself when it detects Kubernetes - so
+      # /actuator/health/readiness would 404 here. Setting it as an environment variable
+      # keeps the healthcheck below honest without editing a file this service's owner
+      # maintains [plan section 9].
+      MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+    ports:
+      # 9090 so the grpcurl scripts in docs/grpc/ work from the host; 8082 for actuator.
+      # 27017 stays unpublished - the database is "closed" [section 6.9], and this machine
+      # already has a native MongoDB holding that port.
+      - "${SESSION_GRPC_PORT:-9090}:9090"
+      - "${SESSION_HTTP_PORT:-8082}:8082"
+    depends_on:
+      session-db:
+        condition: service_healthy
+    networks:
+      - examflow-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8082/actuator/health/readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
+  exam-service:
+    build:
+      # context MUST be the repository root: exam-service/pom.xml reads ../contracts/proto
+      # for the gRPC stubs and ../contracts/soap for JAXB. With the service folder as the
+      # context, protoc gets no input, the build still succeeds, and the service is broken.
+      context: .
+      dockerfile: exam-service/Dockerfile
+    environment:
+      # Faked eligibility, REAL gRPC sessions. Not optional: there is no SOAP adapter yet,
+      # so without a fake-* profile there is no EligibilityPort bean and the container exits
+      # with APPLICATION FAILED TO START. Plain "fake" would start, but it also replaces
+      # SessionGrpcAdapter with a stand-in whose streams are inert, so the page would never
+      # receive a tick. See spring.profiles.group in exam-service/application.yml.
+      SPRING_PROFILES_ACTIVE: fake-registrar
+      EXAM_DB_HOST: exam-db
+      EXAM_DB_PORT: "5432"
+      EXAM_DB_NAME: ${EXAM_DB_NAME:?EXAM_DB_NAME is required}
+      EXAM_DB_USER: ${EXAM_DB_USER:?EXAM_DB_USER is required}
+      # No default anywhere, by design [section 4]: it must come from .env.
+      EXAM_DB_PASSWORD: ${EXAM_DB_PASSWORD:?EXAM_DB_PASSWORD is required}
+      SESSION_SERVICE_HOST: session-service
+      SESSION_SERVICE_GRPC_PORT: "9090"
+    ports:
+      # Published so Swagger UI is reachable directly, which plan section 7's "Done when"
+      # asks for. The frozen OpenAPI declares http://localhost:8081/api/v1 as a server, so
+      # 8081 is the right default; set EXAM_SERVICE_PORT in .env if something already holds
+      # it on your machine (Apache httpd does, here).
+      - "${EXAM_SERVICE_PORT:-8081}:8081"
+    depends_on:
+      exam-db:
+        # Flyway runs before the web server starts, so the database must really be ready.
+        condition: service_healthy
+      session-service:
+        # service_started, NOT service_healthy. The gRPC channel is opened lazily by
+        # net.devh, so exam-service starts fine ahead of session-service - and tying its
+        # start to another service's health endpoint means one unproven probe stops the
+        # whole demo. A session-service that is down surfaces as 503
+        # SESSION_SERVICE_UNAVAILABLE on /start, which is the contracted behaviour.
+        condition: service_started
+    networks:
+      - examflow-net
+    # No healthcheck here on purpose: exam-service/Dockerfile already declares one, against
+    # /api/v1/actuator/health/readiness - note the context path, unlike every other service.
+    # Two copies of the same probe only drift apart.
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: api-gateway/Dockerfile
+    environment:
+      # Already the default inside the gateway, but spelled out so the wiring is visible
+      # where someone reading compose will look for it.
+      EXAM_SERVICE_URI: http://exam-service:8081
+    ports:
+      # The only port a browser touches. 8080 is the port the OpenAPI contract names, so it
+      # is the default; on a machine where something else holds it, put GATEWAY_PORT in
+      # .env. The page uses only same-origin relative URLs, so it works on any host port.
+      - "${GATEWAY_PORT:-8080}:8080"
+    depends_on:
+      exam-service:
+        # service_healthy here, unlike exam-service's own dependency on session-service:
+        # the gateway has one job, proxying to exam-service, so starting before it is ready
+        # just means the page's first calls 503 for no reason.
+        condition: service_healthy
+    networks:
+      - examflow-net
+    # No healthcheck here either - api-gateway/Dockerfile declares one.
+
+  # exam-simulator (owner: Raid, plan section 10 item 8) is deliberately NOT a service yet:
+  # exam-simulator/ holds only .gitkeep and has no Dockerfile, and a build: pointing at a
+  # missing Dockerfile fails `docker compose up --build` outright - an empty folder would
+  # make the whole system undemonstrable. Uncomment this once the module exists:
+  #
+  #   exam-simulator:
+  #     build:
+  #       context: .
+  #       dockerfile: exam-simulator/Dockerfile
+  #     environment:
+  #       EXAM_API_BASE: http://api-gateway:8080/api/v1
+  #       SESSION_SERVICE_HOST: session-service
+  #     depends_on:
+  #       api-gateway:
+  #         condition: service_healthy
+  #     networks:
+  #       - examflow-net
+  #     profiles: ["demo"]        # only runs with: docker compose --profile demo run ...
 
 networks:
   examflow-net:

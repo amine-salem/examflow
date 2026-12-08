@@ -38,15 +38,20 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>Originally written by Abedorahmen (plan section 9). Repaired by Amine on Day 4; the
  * defects are listed on PR #14.
  *
- * <p>{@code @Profile("!fake")} is not decoration. {@code FakeSessionPort} is
- * {@code @Profile("fake")}, so without the negation both beans exist at once under the
- * {@code fake} profile and the context fails with "expected single matching bean but found 2".
+ * <p>{@code @Profile("!fake-session")} is not decoration. {@code FakeSessionPort} is
+ * {@code @Profile("fake-session")}, so without the negation both beans exist at once under that
+ * profile and the context fails with "expected single matching bean but found 2". The two names
+ * must therefore stay in lockstep: rename one and this class silently collides with it again.
+ *
+ * <p>Note the negated profile is {@code fake-session}, not {@code fake}. That is what lets
+ * {@code fake-registrar} run this real adapter while eligibility is still faked, which is the
+ * only way to demo live ticks before Talel's SOAP adapter exists.
  *
  * <p>No {@code StatusRuntimeException} may leave this class: {@code contracts/errors.md} makes
  * that the adapter's job, because the business code does not know gRPC types exist.
  */
 @Component
-@Profile("!fake")
+@Profile("!fake-session")
 public class SessionGrpcAdapter implements SessionPort {
 
     private static final Logger log = LoggerFactory.getLogger(SessionGrpcAdapter.class);

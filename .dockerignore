@@ -1,0 +1,36 @@
+# Build-context exclusions, shared by all four Dockerfiles.
+#
+# This file is load-bearing, not an optimisation. session-service/Dockerfile does
+# `COPY . .` from the repository root, so without it every build sends .env - which
+# holds the database passwords - into an image layer, where `docker history` can read
+# it back. It also ships the .git history and three ~1 MB PDFs, and invalidates the
+# COPY layer on every file save.
+#
+# contracts/ must NEVER be excluded: all four poms generate code from it at build time
+# (protoc from contracts/proto, jaxb2 from contracts/soap). Exclude it and the build
+# still succeeds while the generated stubs are silently missing.
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Version control and IDE
+.git/
+.gitignore
+.gitattributes
+.idea/
+.vscode/
+*.iml
+
+# Build output - the images build from source inside the build stage
+**/target/
+
+# Docs: the PDFs are ~1 MB each and no build reads them
+docs/
+*.pdf
+
+# Local scratch
+*.log
+postman/
+scripts/

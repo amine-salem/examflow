@@ -1,0 +1,192 @@
+/* ExamFlow - one stylesheet for both pages. Owner: Amine (plan section 7 item 10). */
+
+:root {
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --ink: #1c2024;
+  --muted: #6b7280;
+  --line: #e3e6ea;
+  --accent: #1f5fd0;
+  --ok: #1a7f44;
+  --warn: #9a6400;
+  --bad: #b3261e;
+  --radius: 10px;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  padding: 0 0 4rem;
+  background: var(--bg);
+  color: var(--ink);
+  font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+header {
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  padding: 0.9rem 1.25rem;
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+header h1 { font-size: 1.1rem; margin: 0; letter-spacing: -0.01em; }
+header .sub { color: var(--muted); font-size: 0.85rem; }
+header nav { margin-left: auto; display: flex; gap: 1rem; }
+
+main { max-width: 56rem; margin: 0 auto; padding: 1.25rem; }
+
+section.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 1.1rem 1.25rem;
+  margin-bottom: 1.1rem;
+}
+section.panel > h2 {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--muted);
+  margin: 0 0 0.9rem;
+}
+
+label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 0.25rem; }
+input[type=text], input[type=number], input[type=datetime-local], textarea {
+  width: 100%;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font: inherit;
+  background: #fff;
+  color: var(--ink);
+}
+input:disabled, textarea:disabled { background: #f1f2f4; color: var(--muted); }
+
+.row { display: flex; gap: 0.9rem; flex-wrap: wrap; }
+.row > * { flex: 1 1 11rem; min-width: 0; }
+.row.tight { gap: 0.5rem; }
+
+button {
+  font: inherit;
+  font-weight: 600;
+  padding: 0.5rem 1rem;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+}
+button.secondary { background: #fff; color: var(--ink); border-color: var(--line); }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+code, .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.86em; }
+
+/* ---------------------------------------------------------------- the exam-room header */
+
+.room {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 0.85rem 1.1rem;
+  margin-bottom: 1.1rem;
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  flex-wrap: wrap;
+}
+.chrono {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 2.1rem;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.chrono.stale { color: var(--muted); }
+.chrono.over { color: var(--bad); }
+.room .meta { font-size: 0.8rem; color: var(--muted); }
+.room .spacer { flex: 1 1 auto; }
+
+/* ------------------------------------------------------------------------- questions */
+
+.question { border-top: 1px solid var(--line); padding: 1rem 0; }
+.question:first-of-type { border-top: 0; padding-top: 0.25rem; }
+.question .qhead { display: flex; align-items: baseline; gap: 0.6rem; margin-bottom: 0.6rem; }
+.question .qtext { font-weight: 600; }
+.question .choice { display: flex; align-items: flex-start; gap: 0.5rem; padding: 0.22rem 0; }
+.question .choice input { margin-top: 0.3rem; flex: none; }
+.question .choice label { color: var(--ink); font-size: 0.95rem; margin: 0; }
+
+.tag {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  padding: 0.12rem 0.42rem;
+  border-radius: 999px;
+  background: #eef1f6;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.points { color: var(--muted); font-size: 0.8rem; margin-left: auto; white-space: nowrap; }
+
+.save { font-size: 0.74rem; min-height: 1.1em; margin-top: 0.35rem; }
+.save.saving { color: var(--muted); }
+.save.saved  { color: var(--ok); }
+.save.failed { color: var(--bad); }
+
+/* ---------------------------------------------------------------------------- notices */
+
+.notice {
+  border-radius: 8px;
+  padding: 0.65rem 0.85rem;
+  margin-bottom: 0.6rem;
+  border: 1px solid var(--line);
+  background: #fff;
+  font-size: 0.9rem;
+}
+.notice.err  { border-color: #f0c5c1; background: #fdf3f2; color: var(--bad); }
+.notice.warn { border-color: #ecd9a8; background: #fdf8ec; color: var(--warn); }
+.notice.ok   { border-color: #bfe0cb; background: #f1f9f4; color: var(--ok); }
+.notice.info { color: var(--muted); }
+.notice .code { font-family: ui-monospace, Consolas, monospace; font-weight: 700; }
+
+.pill { font-size: 0.74rem; padding: 0.15rem 0.5rem; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.pill.live { color: var(--ok); border-color: #bfe0cb; background: #f1f9f4; }
+.pill.down { color: var(--bad); border-color: #f0c5c1; background: #fdf3f2; }
+.pill.wait { color: var(--warn); border-color: #ecd9a8; background: #fdf8ec; }
+
+.grade { font-size: 2rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* ------------------------------------------------------------------------- live table */
+
+table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+th { text-align: left; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); border-bottom: 1px solid var(--line); padding: 0.4rem 0.5rem; }
+td { padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+.empty { color: var(--muted); font-size: 0.88rem; padding: 0.5rem 0; }
+
+.hint { color: var(--muted); font-size: 0.8rem; margin-top: 0.4rem; }
+a { color: var(--accent); }
+.hidden { display: none !important; }
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15181c; --panel: #1d2127; --ink: #e8eaed; --muted: #9aa3ad;
+    --line: #2e343c; --accent: #6fa0f5; --ok: #68c48d; --warn: #e0b256; --bad: #f08b84;
+  }
+  input[type=text], input[type=number], input[type=datetime-local], textarea { background: #15181c; }
+  input:disabled, textarea:disabled { background: #22262c; }
+  button.secondary { background: #1d2127; }
+  .tag { background: #262c33; }
+  .notice.err  { border-color: #5b2b28; background: #2a1c1b; }
+  .notice.warn { border-color: #59482a; background: #2a2318; }
+  .notice.ok   { border-color: #2c5138; background: #18241c; }
+  .pill.live { background: #18241c; border-color: #2c5138; }
+  .pill.down { background: #2a1c1b; border-color: #5b2b28; }
+  .pill.wait { background: #2a2318; border-color: #59482a; }
+}

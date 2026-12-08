@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ExamFlow - teacher</title>
+  <!--
+    The teacher page [plan section 7 item 10]: create an exam, watch the exam-wide live
+    feed, look up results.
+
+    The live feed reads GET /api/v1/exams/{id}/events, which is Raid's deliverable
+    (section 10 item 7) and is not deployed yet. The page probes it once and says so
+    plainly rather than opening an EventSource that would retry a 404 forever.
+  -->
+  <link rel="stylesheet" href="app.css">
+</head>
+<body data-page="teacher">
+
+<header>
+  <h1>ExamFlow</h1>
+  <span class="sub">teacher</span>
+  <nav>
+    <a href="index.html">Student view</a>
+    <a href="/api/v1/swagger-ui.html">API docs</a>
+  </nav>
+</header>
+
+<main>
+
+  <section class="panel">
+    <h2>Create an exam</h2>
+    <div class="row">
+      <div style="flex: 2 1 18rem">
+        <label for="title">Title</label>
+        <input type="text" id="title" maxlength="200" value="SOA mid-term">
+      </div>
+      <div>
+        <label for="courseCode">Course code</label>
+        <input type="text" id="courseCode" maxlength="32" value="SOA101">
+      </div>
+    </div>
+    <div class="row" style="margin-top: 0.7rem">
+      <div>
+        <label for="opensIn">Opens in (seconds)</label>
+        <input type="number" id="opensIn" min="5" max="86400" value="60">
+      </div>
+      <div>
+        <label for="duration">Duration (minutes)</label>
+        <input type="number" id="duration" min="1" max="480" value="3">
+      </div>
+      <div>
+        <label for="windowHours">Window length (hours)</label>
+        <input type="number" id="windowHours" min="1" max="72" value="3">
+      </div>
+      <div>
+        <label for="questionCount">Questions to add</label>
+        <input type="number" id="questionCount" min="0" max="10" value="10">
+      </div>
+      <div style="flex: 0 0 auto; align-self: flex-end">
+        <button id="createBtn">Create</button>
+      </div>
+    </div>
+    <p class="hint">
+      <code>opensAt</code> must be in the future - the API rejects a past one - so a new exam is
+      <code>PLANNED</code> until it opens. The defaults match the demo script: open in a minute,
+      three minutes to sit it, so automatic closing and grading can be shown live.
+    </p>
+    <div id="createNotices"></div>
+  </section>
+
+  <section class="panel hidden" id="examPanel">
+    <h2>Exam</h2>
+    <div id="examBody"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Live monitoring</h2>
+    <div class="row tight">
+      <div style="flex: 2 1 22rem">
+        <label for="watchExamId">Exam id</label>
+        <input type="text" id="watchExamId" placeholder="paste the exam id" autocomplete="off">
+      </div>
+      <div style="flex: 0 0 auto; align-self: flex-end">
+        <button class="secondary" id="watchBtn">Watch</button>
+      </div>
+      <div style="flex: 0 0 auto; align-self: flex-end">
+        <span class="pill" id="watchPill">feed: idle</span>
+      </div>
+    </div>
+    <div id="watchNotices"></div>
+    <div id="feed"><p class="empty">Not watching.</p></div>
+  </section>
+
+  <section class="panel">
+    <h2>Results by student</h2>
+    <div class="row tight">
+      <div>
+        <label for="lookupStudent">Student id</label>
+        <input type="text" id="lookupStudent" maxlength="64" value="S001" autocomplete="off">
+      </div>
+      <div style="flex: 0 0 auto; align-self: flex-end">
+        <button class="secondary" id="lookupBtn">Look up</button>
+      </div>
+    </div>
+    <div id="lookupBody"><p class="empty">Not loaded.</p></div>
+  </section>
+
+</main>
+
+<script src="api.js"></script>
+<script src="teacher.js"></script>
+</body>
+</html>

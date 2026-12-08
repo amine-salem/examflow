@@ -11,8 +11,18 @@ import tn.examflow.exam.port.ErrorCode;
 /**
  * Stand-in for Talel's SOAP adapter, so the start flow can be built and demonstrated from Day 1.
  *
- * <p>Active only under the {@code fake} Spring profile. It disappears the moment the real
- * adapter is merged on Day 3 - nothing else changes, because both implement the same interface.
+ * <p>Active under the {@code fake-registrar} Spring profile, which {@code fake} also pulls in
+ * (see the {@code spring.profiles.group} entry in {@code application.yml}). It disappears the
+ * moment the real adapter is merged - nothing else changes, because both implement the same
+ * interface.
+ *
+ * <p><b>Why its own profile name.</b> It used to share {@code fake} with
+ * {@link FakeSessionPort}, which made the two inseparable: {@code fake} swapped out the gRPC
+ * adapter as well, and {@code FakeSessionPort}'s streams are deliberately inert, so no
+ * {@code tick} ever reached the page. Running without {@code fake} was no better - there is
+ * still no SOAP adapter, so the context had no {@code EligibilityPort} bean at all and refused
+ * to start. {@code fake-registrar} alone is therefore the only profile that demos the real
+ * system: faked eligibility, real sessions over gRPC.
  *
  * <p>Answers follow the seeded test data of plan section 6.9, so switching to the real registrar
  * does not change what the demo does:
@@ -23,7 +33,7 @@ import tn.examflow.exam.port.ErrorCode;
  * </ul>
  */
 @Component
-@Profile("fake")
+@Profile("fake-registrar")
 public class FakeEligibilityPort implements EligibilityPort {
 
     static final String FEES_UNPAID_STUDENT = "S002";
