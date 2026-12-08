@@ -253,11 +253,15 @@ function addFeedRow(kind, d) {
   const detail = kind === 'alert'
     ? (d.kind || '?') + (d.level ? ' / ' + d.level : '')
     : (d.state || '?');
+  const level = String(d.level || '').toUpperCase();
+  const badgeClass = kind === 'alert'
+    ? (level === 'WARNING' ? 'badge badge-warn' : 'badge badge-alert')
+    : 'badge badge-presence';
   const row = el('tr', {}, [
     el('td', { class: 'mono', text: hhmmss(new Date()) }),
-    el('td', {}, el('span', { class: 'tag', text: kind })),
+    el('td', {}, el('span', { class: 'tag ' + kind, text: kind })),
     el('td', { class: 'mono', text: d.studentId || '-' }),
-    el('td', { text: detail }),
+    el('td', {}, el('span', { class: badgeClass, text: detail })),
     el('td', { class: 'mono', text: (d.sessionId || '-').slice(0, 8) })
   ]);
   const body = $('#feedBody');
