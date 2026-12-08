@@ -128,12 +128,14 @@ services:
       context: .
       dockerfile: exam-service/Dockerfile
     environment:
-      # Faked eligibility, REAL gRPC sessions. Not optional: there is no SOAP adapter yet,
-      # so without a fake-* profile there is no EligibilityPort bean and the container exits
-      # with APPLICATION FAILED TO START. Plain "fake" would start, but it also replaces
-      # SessionGrpcAdapter with a stand-in whose streams are inert, so the page would never
-      # receive a tick. See spring.profiles.group in exam-service/application.yml.
-      SPRING_PROFILES_ACTIVE: fake-registrar
+      # No SPRING_PROFILES_ACTIVE: every leg is real. Talel's SOAP adapter (PR #20 + #22)
+      # has landed, and registrar-db is seeded so that S002 is unpaid and S003 is not
+      # enrolled - so the real registrar produces the demo refusals by itself and there is
+      # nothing left to fake. If the SOAP leg ever misbehaves during a demo, put
+      #     SPRING_PROFILES_ACTIVE=fake-registrar
+      # in .env: that swaps in FakeEligibilityPort and keeps the real gRPC chrono. Do NOT
+      # use plain "fake" - it also replaces SessionGrpcAdapter with an inert stand-in, so
+      # the page would never receive a tick. See spring.profiles.group in application.yml.
       EXAM_DB_HOST: exam-db
       EXAM_DB_PORT: "5432"
       EXAM_DB_NAME: ${EXAM_DB_NAME:?EXAM_DB_NAME is required}
@@ -142,6 +144,13 @@ services:
       EXAM_DB_PASSWORD: ${EXAM_DB_PASSWORD:?EXAM_DB_PASSWORD is required}
       SESSION_SERVICE_HOST: session-service
       SESSION_SERVICE_GRPC_PORT: "9090"
+      # registrar-client.yml defaults these to localhost:8083, which inside this container
+      # is exam-service's own loopback - every SOAP call would be refused. Nothing in
+      # compose set them before PR #23.
+      REGISTRAR_SERVICE_HOST: registrar-service
+      REGISTRAR_SERVICE_PORT: "8083"
+      # How long a registrar answer may be reused when the registrar is unreachable.
+      ELIGIBILITY_CACHE_TTL: ${ELIGIBILITY_CACHE_TTL:-PT24H}
     ports:
       # Published so Swagger UI is reachable directly, which plan section 7's "Done when"
       # asks for. The frozen OpenAPI declares http://localhost:8081/api/v1 as a server, so
@@ -151,6 +160,12 @@ services:
     depends_on:
       exam-db:
         # Flyway runs before the web server starts, so the database must really be ready.
+        condition: service_healthy
+      registrar-service:
+        # service_healthy is safe here: registrar-service/application.yml really does set
+        # management.endpoint.health.probes.enabled, so its readiness probe answers 200.
+        # Eligibility is now a real SOAP call on the /start path, so a registrar that is
+        # not up yet would refuse every student.
         condition: service_healthy
       session-service:
         # service_started, NOT service_healthy. The gRPC channel is opened lazily by
