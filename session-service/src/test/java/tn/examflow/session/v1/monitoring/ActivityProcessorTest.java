@@ -18,24 +18,33 @@ class ActivityProcessorTest {
 
     private final List<String> keys = new ArrayList<>();
     private final EventBroadcaster broadcaster = (key, event) -> keys.add(key);
+    private final AlertStore alerts = (sid, exam, student, kind, count, message, at) -> { };
     private final Clock clock = Clock.fixed(Instant.parse("2026-12-08T10:00:00Z"), ZoneOffset.UTC);
 
     private static class FakeStore implements PresenceStore {
         int tabs, copies, pastes;
         @Override
-        public Counters record(String sid, String exam, String student, ActivityType type, Instant at) {
+        public RecordResult record(String sid, String exam, String student, ActivityType type, Instant at) {
             switch (type) {
                 case ACTIVITY_TYPE_TAB_HIDDEN -> tabs++;
                 case ACTIVITY_TYPE_COPY -> copies++;
                 case ACTIVITY_TYPE_PASTE -> pastes++;
                 default -> { }
             }
-            return new Counters(tabs, copies, pastes);
+            return new RecordResult(new Counters(tabs, copies, pastes), null, "CONNECTED");
         }
+
+        @Override
+        public List<Snapshot> findConnectedWithLastHeartbeatBefore(Instant cutoff) {
+            return List.of();
+        }
+
+        @Override
+        public void markDisconnected(String sessionId) { }
     }
 
     private ActivityProcessor processor(SessionChecker.Info info) {
-        return new ActivityProcessor(id -> info, new FakeStore(),
+        return new ActivityProcessor(id -> info, new FakeStore(), alerts,
                 new CheatPolicy(2, 4, 1), broadcaster, clock);
     }
 

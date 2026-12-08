@@ -7,6 +7,7 @@ import java.time.Instant;
 import org.springframework.stereotype.Service;
 import tn.examflow.session.v1.ActivityEvent;
 import tn.examflow.session.v1.Alert;
+import tn.examflow.session.v1.PresenceChanged;
 import tn.examflow.session.v1.SessionEvent;
 import tn.examflow.session.v1.Warning;
 import tn.examflow.session.v1.monitoring.CheatPolicy.Decision;
@@ -18,14 +19,16 @@ public class ActivityProcessor {
 
     private final SessionChecker sessions;
     private final PresenceStore store;
+    private final AlertStore alertStore;
     private final CheatPolicy policy;
     private final EventBroadcaster broadcaster;
     private final Clock clock;
 
-    public ActivityProcessor(SessionChecker sessions, PresenceStore store,
+    public ActivityProcessor(SessionChecker sessions, PresenceStore store, AlertStore alertStore,
                              CheatPolicy policy, EventBroadcaster broadcaster, Clock clock) {
         this.sessions = sessions;
         this.store = store;
+        this.alertStore = alertStore;
         this.policy = policy;
         this.broadcaster = broadcaster;
         this.clock = clock;
@@ -50,8 +53,14 @@ public class ActivityProcessor {
         SessionChecker.Info info = validate(event.getSessionId(), event.getStudentId());
 
         Instant now = clock.instant();
-        PresenceStore.Counters c = store.record(event.getSessionId(), info.examId(),
+        PresenceStore.RecordResult recorded = store.record(event.getSessionId(), info.examId(),
                 event.getStudentId(), event.getType(), now);
+        PresenceStore.Counters c = recorded.counters();
+
+        if (recorded.reconnected()) {
+            sendPresence(event.getSessionId(), info.examId(), event.getStudentId(),
+                    "CONNECTED", now);
+        }
 
         int warnings = 0;
         int alerts = 0;
@@ -89,14 +98,26 @@ public class ActivityProcessor {
     }
 
     private void sendAlert(ActivityEvent e, String examId, String kind, int count, Instant now) {
+        String message = "Alert: " + kind + " x" + count;
         Alert a = Alert.newBuilder()
                 .setExamId(examId).setSessionId(e.getSessionId()).setStudentId(e.getStudentId())
                 .setKind(kind).setLevel("CRITICAL").setCount(count)
-                .setMessage("Alert: " + kind + " x" + count)
+                .setMessage(message)
                 .setAt(ts(now)).build();
         SessionEvent ev = SessionEvent.newBuilder()
                 .setSessionId(e.getSessionId()).setServerTime(ts(now)).setAlert(a).build();
         broadcaster.broadcastEvent(examId, ev);             // to the teacher
+        alertStore.save(e.getSessionId(), examId, e.getStudentId(), kind, count, message, now);
+    }
+
+    private void sendPresence(String sessionId, String examId, String studentId,
+                              String state, Instant now) {
+        PresenceChanged p = PresenceChanged.newBuilder()
+                .setExamId(examId).setSessionId(sessionId).setStudentId(studentId)
+                .setState(state).setAt(ts(now)).build();
+        SessionEvent ev = SessionEvent.newBuilder()
+                .setSessionId(sessionId).setServerTime(ts(now)).setPresenceChanged(p).build();
+        broadcaster.broadcastEvent(examId, ev);
     }
 
     private static Timestamp ts(Instant i) {

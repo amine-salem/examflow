@@ -1,12 +1,15 @@
 package tn.examflow.session.v1.monitoring;
 
 import java.time.Clock;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 @Configuration
+@EnableScheduling
+@EnableConfigurationProperties(MonitoringProperties.class)
 public class MonitoringConfig {
 
     @Bean
@@ -16,10 +19,10 @@ public class MonitoringConfig {
     }
 
     @Bean
-    public CheatPolicy cheatPolicy(
-            @Value("${monitoring.tab-switch-warn:2}") int tabSwitchWarn,
-            @Value("${monitoring.tab-switch-alert:4}") int tabSwitchAlert,
-            @Value("${monitoring.paste-alert:1}") int pasteAlert) {
-        return new CheatPolicy(tabSwitchWarn, tabSwitchAlert, pasteAlert);
+    public CheatPolicy cheatPolicy(MonitoringProperties properties) {
+        return new CheatPolicy(
+                properties.getTabSwitchWarn(),
+                properties.getTabSwitchAlert(),
+                properties.getPasteAlert());
     }
 }

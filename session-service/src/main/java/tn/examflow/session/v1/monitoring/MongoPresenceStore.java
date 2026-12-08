@@ -1,6 +1,7 @@
 package tn.examflow.session.v1.monitoring;
 
 import java.time.Instant;
+import java.util.List;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -33,8 +34,11 @@ public class MongoPresenceStore implements PresenceStore {
     }
 
     @Override
-    public Counters record(String sessionId, String examId, String studentId,
-                           ActivityType type, Instant at) {
+    public RecordResult record(String sessionId, String examId, String studentId,
+                               ActivityType type, Instant at) {
+        PresenceDoc before = mongo.findById(sessionId, PresenceDoc.class);
+        String previousState = before == null ? null : before.state;
+
         Update update = new Update()
                 .set("lastHeartbeatAt", at)
                 .set("state", "CONNECTED")
@@ -50,6 +54,27 @@ public class MongoPresenceStore implements PresenceStore {
                 Query.query(Criteria.where("_id").is(sessionId)), update,
                 FindAndModifyOptions.options().upsert(true).returnNew(true),
                 PresenceDoc.class);
-        return new Counters(d.tabSwitches, d.copies, d.pastes);
+        return new RecordResult(
+                new Counters(d.tabSwitches, d.copies, d.pastes),
+                previousState,
+                d.state);
+    }
+
+    @Override
+    public List<Snapshot> findConnectedWithLastHeartbeatBefore(Instant cutoff) {
+        Query query = new Query(Criteria.where("state").is("CONNECTED")
+                .and("lastHeartbeatAt").lt(cutoff));
+        return mongo.find(query, PresenceDoc.class).stream()
+                .map(d -> new Snapshot(d.sessionId, d.examId, d.studentId,
+                        d.state, d.lastHeartbeatAt))
+                .toList();
+    }
+
+    @Override
+    public void markDisconnected(String sessionId) {
+        mongo.updateFirst(
+                Query.query(Criteria.where("_id").is(sessionId)),
+                new Update().set("state", "DISCONNECTED"),
+                PresenceDoc.class);
     }
 }
