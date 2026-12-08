@@ -2,33 +2,43 @@ package tn.examflow.session.v1.monitoring;
 
 import org.springframework.stereotype.Service;
 import tn.examflow.session.v1.SessionEvent;
-import tn.examflow.session.v1.WatchRequest;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 @Service
 public class EventBroadcasterImpl implements EventBroadcaster {
 
-    // On garde une liste des gens qui écoutent (étudiants ou profs)
-    private final Map<String, Consumer<SessionEvent>> listeners = new ConcurrentHashMap<>();
+    // On utilise un Set pour gérer plusieurs auditeurs (ex: plusieurs onglets) sur la même clé
+    private final Map<String, Set<Consumer<SessionEvent>>> listeners = new ConcurrentHashMap<>();
 
     public void register(String id, Consumer<SessionEvent> listener) {
-        listeners.put(id, listener);
+        // computeIfAbsent crée le Set s'il n'existe pas, puis ajoute l'auditeur
+        listeners.computeIfAbsent(id, k -> ConcurrentHashMap.newKeySet()).add(listener);
     }
 
-    public void unregister(String id) {
-        listeners.remove(id);
+    public void unregister(String id, Consumer<SessionEvent> listener) {
+        Set<Consumer<SessionEvent>> sessionListeners = listeners.get(id);
+        if (sessionListeners != null) {
+            sessionListeners.remove(listener);
+            // Si plus personne n'écoute, on nettoie la map
+            if (sessionListeners.isEmpty()) {
+                listeners.remove(id);
+            }
+        }
     }
 
     @Override
-    public void broadcastEvent(String sessionId, Object event) {
-        // Si l'événement est un SessionEvent, on l'envoie à ceux qui écoutent cette session
+    public void broadcastEvent(String id, Object event) {
         if (event instanceof SessionEvent) {
-            Consumer<SessionEvent> listener = listeners.get(sessionId);
-            if (listener != null) {
-                listener.accept((SessionEvent) event);
+            Set<Consumer<SessionEvent>> sessionListeners = listeners.get(id);
+            if (sessionListeners != null) {
+                // On envoie l'événement à TOUS les auditeurs de cette clé
+                for (Consumer<SessionEvent> listener : sessionListeners) {
+                    listener.accept((SessionEvent) event);
+                }
             }
         }
     }
