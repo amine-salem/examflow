@@ -30,6 +30,11 @@ Merge order was forced by three facts:
 
 Final order: **#20 → #22 → #26 → #24 → #27 → #23 → #28.**
 
+One further commit arrived from Raid while integration was under way —
+`fix(monitoring): ignore closed sessions in PresenceSweeper`, so that ending an exam no longer
+raises a false `DISCONNECTED` alert. It was written against this branch, merged cleanly, and is
+included in everything reported below.
+
 ---
 
 ## 1. Blocks the build or startup
@@ -223,6 +228,25 @@ exception resolvers, where it is logged as an unhandled 500. *Fix:* `complete()`
 Watch left an extra live SSE connection open — one extra gRPC watch and one extra keep-alive thread
 in exam-service. *Fix:* an `AbortController`, aborted as soon as the status is known.
 
+### 3.8 The session test passed once and then failed forever — pre-existing
+
+`session-service/src/test/java/.../SessionIntegrationTest.java`
+
+Not from any of these PRs, but it broke `mvn verify` on this machine and would have broken it on
+yours. The test talks to the developer's **real** MongoDB with hardcoded ids and never cleaned
+up, which bit twice over:
+
+1. It left a session document behind. An hour later `ExpirySweeper` marked it `CLOSED`, and
+   because `OpenSession` is idempotent every later run got that stale closed session back:
+   `expected: <OPEN> but was: <CLOSED>`, permanently, until someone found and deleted the
+   document by hand. A document from 04:08 was doing exactly this.
+2. Giving the session a unique id was **not enough** — `exam_student_idx` is `UNIQUE` on
+   `(examId, studentId)`, so the next run collided with its own leftover and failed with gRPC
+   `UNKNOWN`, a much less obvious symptom.
+
+*Fix:* all three ids are per-run and `tearDown` deletes what the test created.
+*Verified:* three consecutive `mvn verify` runs, 20 tests green each, no documents left behind.
+
 ### 3.7 The simulator had no dependencies — #28
 
 `docker compose --profile demo run --rm exam-simulator` started nothing it needed. *Fix:*
@@ -321,8 +345,9 @@ Two honest caveats from that run, both now in the README's Known gaps:
 
 - **`SessionIntegrationTest` binds the fixed port 9090** rather than `grpc.server.port=0`, so
   `mvn -f session-service/pom.xml verify` fails with two context-load errors whenever the stack is
-  running. It is an environment clash, not a defect, but it will confuse whoever hits it. Not
-  changed because it is pre-existing and touching it on the last day buys nothing.
+  running. It is an environment clash rather than a defect, and it is now in the README's test
+  section so the next person recognises it. (Its *other* two faults were real and are fixed —
+  see §3.8.)
 - **`SessionServiceImpl.mapToSessionInfo` calls `Instant.now()` directly**, which `CLAUDE.md`
   forbids in favour of an injected `java.time.Clock`. Pre-existing on `main` and not introduced by
   any of these PRs; fixing it means threading a `Clock` through session-service's session package.
